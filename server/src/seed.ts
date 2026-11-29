@@ -9,7 +9,7 @@ import { runJob } from "./jobs/scheduler.js";
 import { computeSplit } from "./services/rent.js";
 import { createIncident } from "./services/incidents.js";
 
-if (env.NODE_ENV === "production" && process.env.ALLOW_SEED !== "yes") {
+if (env.NODE_ENV === "production" && !env.DEMO_MODE && process.env.ALLOW_SEED !== "yes") {
   console.error("Refusing to seed example data in production.");
   process.exit(1);
 }
@@ -29,6 +29,14 @@ async function reset() {
 }
 
 async function main() {
+  // SEED_IF_EMPTY=yes: used by the demo deploy, so a restart never wipes what testers changed.
+  if (process.env.SEED_IF_EMPTY === "yes") {
+    const existing = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
+    if (existing.length) {
+      console.log("Example data already there, leaving it as it is.");
+      return;
+    }
+  }
   await reset();
 
   // ---------- Document types (from the agency's SOP manual) ----------

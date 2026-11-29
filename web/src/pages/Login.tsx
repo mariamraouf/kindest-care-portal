@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { Callout, Field } from "../components/ui";
@@ -11,6 +11,10 @@ export function Login() {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState<{ demo: boolean; logins: { role: string; email: string }[]; password: string | null } | null>(null);
+  useEffect(() => {
+    api.get<typeof demo>("/auth/demo").then(setDemo).catch(() => setDemo(null));
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -63,6 +67,18 @@ export function Login() {
         <button className="btn primary" disabled={busy} type="submit" style={{ height: 36 }}>
           {busy ? "Signing in…" : ticket ? "Verify" : "Sign in"}
         </button>
+        {demo?.demo && !ticket && (
+          <div className="stack tight">
+            <Callout tone="warn">This is a demo with made-up data. Pick a login to try it as that person.</Callout>
+            <div className="demo-logins">
+              {demo.logins.map((l) => (
+                <button key={l.email} type="button" onClick={() => { setEmail(l.email); setPassword(demo.password ?? ""); }}>
+                  <span>{l.role}</span><span className="muted">{l.email}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="small muted">This system holds protected health information. Use it only for your work at Kindest Care. Every view and change is logged.</p>
       </form>
     </div>

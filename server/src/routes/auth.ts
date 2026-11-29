@@ -58,6 +58,22 @@ auth.post("/mfa", limiter, h(async (req, res) => {
   return { ok: true };
 }));
 
+/** Public: lets the sign-in page show the demo banner and test logins. */
+auth.get("/demo", h(async () => ({
+  demo: env.DEMO_MODE,
+  logins: env.DEMO_MODE
+    ? [
+        { role: "Owner (administrator)", email: "owner@example.com" },
+        { role: "Office Manager", email: "office@example.com" },
+        { role: "Compliance / QA", email: "qa@example.com" },
+        { role: "Billing", email: "billing@example.com" },
+        { role: "Direct care staff", email: "tanya.brooks@example.com" },
+        { role: "iConnect data entry", email: "entry@example.com" },
+      ]
+    : [],
+  password: env.DEMO_MODE ? "KindestCare2026" : null,
+})));
+
 auth.post("/logout", h(async (req, res) => {
   if (req.user) await audit(req, "logout", "user", req.user.id);
   clearSessionCookie(res);
@@ -76,6 +92,7 @@ auth.get("/me", requireAuth, h(async (req) => {
     unread,
     agency: env.AGENCY_NAME,
     timezone: env.AGENCY_TIMEZONE,
+    demo: env.DEMO_MODE,
     requireMfa: env.REQUIRE_MFA,
   };
 }));

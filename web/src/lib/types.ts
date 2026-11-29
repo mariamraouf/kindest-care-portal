@@ -7,6 +7,7 @@ export type Me = {
   unread: number;
   agency: string;
   timezone: string;
+  demo: boolean;
   requireMfa: boolean;
 };
 

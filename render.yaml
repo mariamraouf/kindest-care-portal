@@ -1,0 +1,35 @@
+# Demo deploy on Render with MADE-UP example data only.
+# Not for real client information: the real system goes on HIPAA hosting (see docs/GO-LIVE.md).
+databases:
+  - name: kcs-demo-db
+    plan: free
+    databaseName: kcs
+    user: kcs
+
+services:
+  - type: web
+    name: kindest-care-portal-demo
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node server/dist/db/migrate.js && node server/dist/seed.js && node server/dist/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: SEED_IF_EMPTY
+        value: "yes"
+      - key: SERVE_WEB
+        value: "true"
+      - key: RUN_JOBS
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kcs-demo-db
+          property: connectionString

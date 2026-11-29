@@ -152,6 +152,7 @@ export function Layout() {
           <Notifications />
           <AccountMenu />
         </header>
+        {me?.demo && <div className="demo-bar">Demo with made-up data. Don't enter real client or staff information here.</div>}
         <main className="content" style={isChat ? { overflow: "hidden" } : undefined}>
           <Outlet />
         </main>

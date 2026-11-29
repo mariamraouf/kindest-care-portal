@@ -18,6 +18,7 @@ const Env = z.object({
   SESSION_HOURS: z.coerce.number().default(10),
   REQUIRE_MFA: bool, // when true, every user must set up two-step login
   SERVE_WEB: bool, // when true, the server also serves the built web app
+  DEMO_MODE: bool, // when true, shows a demo banner and the example logins. Example data only, never real clients.
 
   // Email (outgoing). Leave SMTP_HOST empty to log emails instead of sending them.
   SMTP_HOST: z.string().optional(),
