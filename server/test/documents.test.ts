@@ -49,7 +49,7 @@ describe("accuracy checks", () => {
   const type = { code: "DL", name: "Driver's license", validityMonths: null, appliesTo: "STAFF" as const };
   const person = { kind: "STAFF" as const, name: "Tanya Brooks" };
   it("passes a good document", () => {
-    const r = checkDocument({ type, person, issueDate: "2025-01-15", expiryDate: "2031-01-15", today: "2026-12-02", text: "DRIVER LICENSE BROOKS TANYA", readMethod: "ocr", ocrConfidence: 0.8 });
+    const r = checkDocument({ type, person, issueDate: "2025-01-15", expiryDate: "2031-01-15", today: "2026-12-02", text: "DRIVER LICENSE BROOKS TANYA ISS 01/15/2025 EXP 01/15/2031", readMethod: "ocr", ocrConfidence: 0.8 });
     expect(r.status).toBe("passed");
   });
   it("fails a document with someone else's name, an expired date, or dates the wrong way round", () => {
@@ -101,5 +101,26 @@ describe("uploading real-looking files", () => {
     expect(saved.body.checkStatus).toBe("passed");
     const review = await owner.get("/api/documents?status=review");
     expect(review.body.some((d: { id: string }) => d.id === saved.body.id)).toBe(true);
+  });
+});
+
+describe("dates typed in are compared with the document", () => {
+  it("fails a mistyped expiry date and says what the document shows", async () => {
+    const { checkDocument } = await import("../src/lib/docChecks.js");
+    const r = checkDocument({
+      type: { code: "DL", name: "Driver's license", validityMonths: null, appliesTo: "STAFF" },
+      person: { kind: "STAFF", name: "Tanya Brooks" },
+      issueDate: "2025-01-15",
+      expiryDate: "2029-03-01",
+      today: "2026-12-02",
+      text: "DRIVER LICENSE\nTANYA BROOKS\nDOB 04/12/1990\nISS 01/15/2025\nEXP 01/15/2031",
+      readMethod: "ocr",
+      ocrConfidence: 0.8,
+    });
+    const c = r.checks.find((x) => x.key === "expiry_match")!;
+    expect(c.status).toBe("fail");
+    expect(c.detail).toContain("Jan 15, 2031");
+    expect(r.checks.find((x) => x.key === "issue_match")!.status).toBe("ok");
+    expect(r.status).toBe("needs_review");
   });
 });

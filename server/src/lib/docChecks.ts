@@ -3,7 +3,7 @@
 
 import dayjs from "dayjs";
 import { addMonths } from "./dates.js";
-import { nameOnDocument, lastNameOnDocument } from "./docParse.js";
+import { nameOnDocument, lastNameOnDocument, findDates } from "./docParse.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 export type Check = { key: string; label: string; status: CheckStatus; detail: string };
@@ -64,7 +64,30 @@ export function checkDocument(i: CheckInput): CheckResult {
   } else if (!i.expiryDate && !(i.type && NO_EXPIRY_TYPES.has(i.type.code))) {
     add("dates", "Expiry date", "fail", "There's no expiry date. Add it from the document.");
   } else {
-    add("dates", "Expiry date", "ok", exp ? fmt(exp) : "None");
+    add("dates", "Expiry date entered", "ok", exp ? fmt(exp) : "None");
+  }
+
+  // 4b. Are the dates typed in actually the ones written on the document?
+  if (i.text && i.text.trim() && (i.issueDate || i.expiryDate)) {
+    const found = findDates(i.text);
+    const onDoc = new Set(found.map((d) => d.iso));
+    const shown = (label: "expiry" | "issue") => {
+      const labelled = found.filter((d) => d.label === label).map((d) => fmt(d.iso));
+      // Leave out a date of birth (anything 14+ years ago) when listing what the document shows.
+      const cutoff = dayjs(i.today).subtract(14, "year").format("YYYY-MM-DD");
+      const list = labelled.length ? labelled : [...onDoc].filter((d) => d > cutoff && !found.find((f) => f.iso === d && f.label === "dob")).sort().map(fmt);
+      return list.length ? ` The document shows ${[...new Set(list)].join(", ")}.` : "";
+    };
+    if (!found.length) {
+      add("dates_match", "Dates match the document", "warn", "No dates could be read on the document to compare with. Check them by eye.");
+    } else {
+      for (const [field, value, label] of [["expiry_match", i.expiryDate, "expiry"], ["issue_match", i.issueDate, "issue"]] as const) {
+        if (!value) continue;
+        const name = label === "expiry" ? "Expiry date" : "Issue date";
+        if (onDoc.has(value)) add(field, `${name} matches the document`, "ok", `${fmt(value)} is written on it.`);
+        else add(field, `${name} matches the document`, "fail", `${fmt(value)} isn't on the document.${shown(label)}`);
+      }
+    }
   }
 
   if (i.issueDate && i.issueDate > i.today) add("issue_future", "Issue date", "fail", `The issue date (${fmt(i.issueDate)}) is in the future. It's probably misread.`);

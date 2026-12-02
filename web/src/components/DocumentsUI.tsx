@@ -226,7 +226,7 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
               {check.status === "passed"
                 ? "Everything matches the document"
                 : failed
-                  ? `${failed} thing${failed === 1 ? "" : "s"} don't match. Fix them, or save anyway and it'll be flagged for a second look.`
+                  ? `${failed === 1 ? "1 thing doesn't" : `${failed} things don't`} match. Fix ${failed === 1 ? "it" : "them"}, or save anyway and it'll be flagged for a second look.`
                   : "Mostly right. Have a quick look at the warnings."}
             </b>
             {checking && <span className="small muted">checking…</span>}
