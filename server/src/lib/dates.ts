@@ -74,6 +74,17 @@ export function isBusinessDay(d: Dayjs): boolean {
   return !isWeekend(d) && !holidays(d.year()).has(d.format("YYYY-MM-DD"));
 }
 
+/** The date n business days after the given day (YYYY-MM-DD), skipping weekends and federal holidays. */
+export function addBusinessDays(day: string, n: number): string {
+  let d = dayjs(day);
+  let left = n;
+  while (left > 0) {
+    d = d.add(1, "day");
+    if (isBusinessDay(d)) left--;
+  }
+  return d.format("YYYY-MM-DD");
+}
+
 /** End of the next business day after the given moment (agency time zone), as a Date. */
 export function endOfNextBusinessDay(at: Date): Date {
   let d = dayjs(at).tz(TZ).add(1, "day");

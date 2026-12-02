@@ -157,3 +157,42 @@ describe("weekly log review", () => {
     expect(r.status).toBe(400);
   });
 });
+
+describe("SOP gaps", () => {
+  it("starts with the SOP's document types, with the hire-date rules", async () => {
+    const { db, schema } = await import("../src/db/index.js");
+    const types = await db.select().from(schema.documentTypes);
+    const byCode = Object.fromEntries(types.map((t) => [t.code, t]));
+    for (const c of ["L2", "LOCAL", "AGMC", "EMPH", "ZT", "HIPAA", "CPR", "DCCC", "HIV", "RAWP", "SSWI", "RIGHTS", "BACKUP"]) expect(byCode[c]).toBeTruthy();
+    expect(byCode.HIPAA.requiredWithinDays).toBe(30);
+    expect(byCode.L2.requiredWithinDays).toBe(0);
+  });
+  it("finds required training that was never filed", async () => {
+    const { missingRequiredDocuments } = await import("../src/services/documents.js");
+    const out = await missingRequiredDocuments("2026-12-02");
+    const jerome = out.find((m) => m.staff.firstName === "Jerome");
+    expect(jerome?.items.map((i) => i.code).sort()).toEqual(["HIV", "SSWI"]);
+    expect(jerome?.items.every((i) => i.overdue)).toBe(true);
+  });
+  it("won't save a Personal Supports log without EVV, or a hand-entered EVV without a reason", async () => {
+    const a = request.agent(app);
+    await a.post("/api/auth/login").send({ email: "office@example.com", password: "KindestCare2026" });
+    const clients = (await a.get("/api/clients")).body as { id: string; code: string }[];
+    const staff = (await a.get("/api/staff")).body as { id: string }[];
+    const base = { staffId: staff[0].id, clientId: clients[0].id, serviceDate: "2026-11-30", service: "Personal Supports", timeIn: "09:00", timeOut: "11:00", notes: "Went shopping together and practiced budgeting with the weekly list." };
+    expect((await a.post("/api/logs").send(base)).status).toBe(400);
+    expect((await a.post("/api/logs").send({ ...base, evv: "manual" })).status).toBe(400);
+    expect((await a.post("/api/logs").send({ ...base, evv: "manual", evvReason: "No signal at the house" })).status).toBe(200);
+  });
+  it("keeps a removed document in the archive for 5 years", async () => {
+    const a = request.agent(app);
+    await a.post("/api/auth/login").send({ email: "owner@example.com", password: "KindestCare2026" });
+    const docs = (await a.get("/api/documents?status=all")).body as { id: string }[];
+    expect((await a.delete(`/api/documents/${docs[0].id}`)).status).toBe(200);
+    const { db, schema } = await import("../src/db/index.js");
+    const { eq } = await import("drizzle-orm");
+    const [kept] = await db.select().from(schema.archivedRecords).where(eq(schema.archivedRecords.entityId, docs[0].id));
+    expect(kept.entity).toBe("document");
+    expect(kept.keepUntil > "2031-01-01").toBe(true);
+  });
+});

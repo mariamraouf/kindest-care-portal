@@ -144,6 +144,10 @@ export const documentTypes = pgTable("document_types", {
   urgentDays: integer("urgent_days").notNull().default(14),
   // When true, an expired copy marks the staff member as not cleared to work.
   blocksWork: boolean("blocks_work").notNull().default(false),
+  // Staff only: must be on file within this many days of the hire date (0 = before starting). Empty = only when it applies.
+  requiredWithinDays: integer("required_within_days"),
+  // Shown on the document type so the office knows the rule, e.g. "Classroom only. Online-only cards don't count."
+  rule: text("rule"),
   active: boolean("active").notNull().default(true),
 });
 
@@ -184,6 +188,8 @@ export const serviceAuthorizations = pgTable("service_authorizations", {
   units: integer("units"),
   rate: money("rate"),
   iconnectStatus: text("iconnect_status").notNull().default("Approved"),
+  // Agency or solo, geographic or non-geographic, Monroe County. Checked against the SA in iConnect.
+  rateCategory: text("rate_category"),
   remindedAt: ts("reminded_at"),
   notes: text("notes"),
   createdAt: created(),
@@ -227,6 +233,7 @@ export const incidents = pgTable("incidents", {
   sentToApdAt: ts("sent_to_apd_at"),
   hotlineCalled: boolean("hotline_called").notNull().default(false),
   hotlineRef: text("hotline_ref"),
+  wscNotifiedAt: ts("wsc_notified_at"),
   followUps: jsonb("follow_ups").$type<FollowUp[]>().notNull().default([]),
   createdAt: created(),
   updatedAt: updated(),
@@ -304,6 +311,9 @@ export const serviceLogs = pgTable("service_logs", {
   timeIn: text("time_in").notNull(), // "08:00"
   timeOut: text("time_out").notNull(), // "16:00"
   inPerson: boolean("in_person").notNull().default(true),
+  // Personal Supports and Respite: how the visit was verified in iConnect EVV. gps | manual | exempt
+  evv: text("evv"),
+  evvReason: text("evv_reason"),
   notes: text("notes").notNull(),
   followUp: text("follow_up"),
   source: text("source").notNull().default("portal"), // portal | import
@@ -444,6 +454,17 @@ export const appSettings = pgTable("app_settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").$type<unknown>().notNull(),
   updatedAt: updated(),
+});
+
+// Records that were removed from the portal are kept here for the 5-year Medicaid retention period.
+export const archivedRecords = pgTable("archived_records", {
+  id: id(),
+  entity: text("entity").notNull(),
+  entityId: text("entity_id").notNull(),
+  data: jsonb("data").notNull(),
+  removedById: text("removed_by_id"),
+  removedAt: ts("removed_at").notNull().defaultNow(),
+  keepUntil: day("keep_until").notNull(),
 });
 
 export const auditLogs = pgTable("audit_logs", {

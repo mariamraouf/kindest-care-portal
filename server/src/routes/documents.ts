@@ -7,7 +7,7 @@ import { h, parse, notFound, badRequest, forbidden, zOptDay, zOptText } from "..
 import { requireCap, userCan } from "../auth/session.js";
 import { audit } from "../lib/audit.js";
 import { statusFor, daysLeft, effectiveExpiry } from "../lib/docStatus.js";
-import { today } from "../lib/dates.js";
+import { today, addMonths } from "../lib/dates.js";
 import { ai } from "../services/ai.js";
 import { linkRenewal, suggestedFileName } from "../services/documents.js";
 import { readAndSuggest, checkFields, saveChecked, readCache } from "../services/documentIntake.js";
@@ -37,6 +37,8 @@ const TypeBody = z.object({
   reminderDays: z.coerce.number().int().min(1).max(365).default(40),
   urgentDays: z.coerce.number().int().min(0).max(120).default(14),
   blocksWork: z.boolean().default(false),
+  requiredWithinDays: z.coerce.number().int().min(0).max(730).nullable().optional(),
+  rule: zOptText,
   active: z.boolean().optional(),
 });
 
@@ -150,6 +152,10 @@ documents.post("/documents/:id/verify", requireCap("documents.write"), h(async (
 
 documents.delete("/documents/:id", requireCap("documents.write"), h(async (req) => {
   const id = String(req.params.id);
+  const cur = await db.query.documents.findFirst({ where: eq(schema.documents.id, id) });
+  if (!cur) throw notFound("Document");
+  // Medicaid records are kept 5 years (SOP-ADM-010). Removing it from the portal keeps a copy in the archive.
+  await db.insert(schema.archivedRecords).values({ entity: "document", entityId: id, data: cur, removedById: req.user!.id, keepUntil: addMonths(today(), 60) });
   await db.update(schema.documents).set({ renewedById: null }).where(eq(schema.documents.renewedById, id));
   await db.delete(schema.documents).where(eq(schema.documents.id, id));
   await audit(req, "delete", "document", id);

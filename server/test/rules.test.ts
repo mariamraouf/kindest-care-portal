@@ -130,3 +130,21 @@ describe("licence abbreviations", () => {
     expect(r.expiryDate).toBe("2031-01-15");
   });
 });
+
+describe("SOP checks added after reading the manual", () => {
+  it("counts business days for the Clearinghouse deadline, skipping weekends and holidays", async () => {
+    const { addBusinessDays } = await import("../src/lib/dates.js");
+    // Fri Dec 18 2026 + 10 business days: skips two weekends and Christmas (Fri Dec 25) and New Year's Day (Fri Jan 1)
+    expect(addBusinessDays("2026-12-18", 10)).toBe("2027-01-05");
+  });
+  it("fails a CPR card that looks online-only", async () => {
+    const { checkDocument } = await import("../src/lib/docChecks.js");
+    const r = checkDocument({
+      type: { code: "CPR", name: "CPR and First Aid", validityMonths: 24, appliesTo: "STAFF" },
+      person: { kind: "STAFF", name: "Jerome Carter" },
+      issueDate: "2026-10-04", expiryDate: "2028-10-04", today: "2026-12-02",
+      text: "JEROME CARTER completed Adult CPR/AED Online course 10/04/2026 expires 10/04/2028", readMethod: "text",
+    });
+    expect(r.checks.find((c) => c.key === "cpr_online")?.status).toBe("fail");
+  });
+});

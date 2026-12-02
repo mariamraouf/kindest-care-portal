@@ -4,7 +4,7 @@ import { and, eq, isNull, ne, inArray, desc } from "drizzle-orm";
 import dayjs from "dayjs";
 import { db, schema } from "../db/index.js";
 import { statusFor, reminderDue, effectiveExpiry, daysLeft } from "../lib/docStatus.js";
-import { today, formatDay } from "../lib/dates.js";
+import { today, formatDay, addDays } from "../lib/dates.js";
 import { notifyRoles, notifyUsers, ensureTask, userForStaff } from "./notify.js";
 import { queueEmail } from "./email.js";
 import { ESCALATION_ROLES } from "../auth/permissions.js";
@@ -136,6 +136,32 @@ export async function runDocumentChecks(todayIso = today(), nowAt = new Date()) 
     .innerJoin(schema.documentTypes, eq(schema.documents.typeId, schema.documentTypes.id))
     .where(and(eq(schema.documents.status, "EXPIRED"), eq(schema.documentTypes.blocksWork, true), isNull(schema.documents.renewedById)));
   const blocked = new Set(blocking.map((b) => b.staffId));
+
+  // Required documents and training that aren't on file at all (SOP-ADM-008 and 009), counted from the hire date.
+  const missing = await missingRequiredDocuments(todayIso, staffList);
+  let missingTasks = 0;
+  for (const m of missing) {
+    if (m.items.some((i) => i.overdue && i.blocksWork)) blocked.add(m.staff.id);
+    const overdue = m.items.filter((i) => i.overdue);
+    const soon = m.items.filter((i) => !i.overdue && i.dueSoon);
+    if (!overdue.length && !soon.length) continue;
+    const name = `${m.staff.firstName} ${m.staff.lastName}`;
+    const list = [...overdue, ...soon].map((i) => `- ${i.name}: ${i.overdue ? "overdue since" : "due"} ${formatDay(i.dueOn)}${i.rule ? ` (${i.rule})` : ""}`).join("\n");
+    const task = await ensureTask({
+      sourceKey: `missing:${m.staff.id}:${[...overdue, ...soon].map((i) => i.code).sort().join(",")}`,
+      title: `${name} is missing ${overdue.length + soon.length} required document${overdue.length + soon.length === 1 ? "" : "s"}`,
+      description: `Not on file yet:\n${list}`,
+      tag: "Staff",
+      priority: overdue.some((i) => i.blocksWork) ? "URGENT" : overdue.length ? "HIGH" : "NORMAL",
+      dueDate: [...overdue, ...soon].map((i) => i.dueOn).sort()[0],
+      link: `/staff/${m.staff.id}`,
+    });
+    if (task) {
+      missingTasks++;
+      const u = await userForStaff(m.staff.id);
+      if (u) await notifyUsers([u.id], `Please send the office: ${[...overdue, ...soon].map((i) => i.name).join(", ")}`, "These are required for your role and aren't on file yet.", "/me");
+    }
+  }
   let clearedChanges = 0;
   for (const s of staffList) {
     const cleared = !blocked.has(s.id);
@@ -151,7 +177,28 @@ export async function runDocumentChecks(todayIso = today(), nowAt = new Date()) 
     }
   }
 
-  return { checked: docs.length, changed, reminders, escalations, clearedChanges };
+  return { checked: docs.length, changed, reminders, escalations, clearedChanges, missingTasks };
+}
+
+/** For each active staff member with a hire date: required document types with nothing on file. */
+export async function missingRequiredDocuments(todayIso: string, staffList?: (typeof schema.staff.$inferSelect)[]) {
+  const people = staffList ?? (await db.select().from(schema.staff).where(eq(schema.staff.active, true)));
+  const required = (await db.select().from(schema.documentTypes)).filter((t) => t.active && t.appliesTo === "STAFF" && t.requiredWithinDays !== null);
+  if (!required.length) return [];
+  const have = await db.select({ staffId: schema.documents.staffId, typeId: schema.documents.typeId }).from(schema.documents);
+  const held = new Set(have.map((h) => `${h.staffId}:${h.typeId}`));
+  const out: { staff: typeof schema.staff.$inferSelect; items: { code: string; name: string; rule: string | null; dueOn: string; overdue: boolean; dueSoon: boolean; blocksWork: boolean }[] }[] = [];
+  for (const s of people) {
+    if (!s.hireDate) continue;
+    const items = required
+      .filter((t) => !held.has(`${s.id}:${t.id}`))
+      .map((t) => {
+        const dueOn = addDays(s.hireDate!, t.requiredWithinDays!);
+        return { code: t.code, name: t.name, rule: t.rule, dueOn, overdue: todayIso > dueOn, dueSoon: todayIso >= addDays(dueOn, -14), blocksWork: t.blocksWork };
+      });
+    if (items.length) out.push({ staff: s, items });
+  }
+  return out;
 }
 
 /** Documents shown on the dashboard, most urgent first. */

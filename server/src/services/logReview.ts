@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 // Weekly log review: every staff member's service logs are checked against the client's goals and
 // Service Authorizations. Staff get exact corrections; the owner gets a short summary.
 import { and, eq, gte, lte, inArray } from "drizzle-orm";
@@ -25,9 +26,18 @@ export async function reviewStaffWeek(staffId: string, week: string) {
     notes: l.notes,
     clientCode: l.client.code,
     clientGoals: l.client.goals,
-    authorized: l.client.authorizations.map((a) => ({ service: a.service, startDate: a.startDate, endDate: a.endDate })),
+    // Only an approved SA counts. Pending, on hold or expired is a stop-work condition (SOP-ADM-003).
+    authorized: l.client.authorizations.filter((a) => a.iconnectStatus.toLowerCase() === "approved").map((a) => ({ service: a.service, startDate: a.startDate, endDate: a.endDate })),
   }));
   const result = await ai.reviewWeek({ staffName: `${s.firstName} ${s.lastName}`, logs: input });
+  // EVV (SOP-ADM-004): Personal Supports and Respite must be started and ended in iConnect EVV with GPS.
+  // A manual entry needs a written reason before billing. Checked by rule, whatever the AI says.
+  for (const l of logs) {
+    if (!/personal supports|respite/i.test(l.service)) continue;
+    const when = `${dayjs(l.serviceDate).format("ddd MMM D")}, ${l.client.code}`;
+    if (!l.evv) result.issues.push({ logId: l.id, issue: `${when}: ${l.service} needs EVV. Say whether it was started and ended in iConnect EVV with GPS, or entered by hand.` });
+    else if (l.evv === "manual" && !(l.evvReason ?? "").trim()) result.issues.push({ logId: l.id, issue: `${when}: the EVV visit was entered by hand. Add the written reason (for example, no signal) so it can be billed.` });
+  }
   const status = result.issues.length ? "CORRECTIONS" : "CLEAN";
 
   const [review] = await db

@@ -109,16 +109,16 @@ function DocTypes() {
     <section className="panel">
       <div className="panel-head"><h2>Document types and their reminder rules</h2><button className="btn sm primary" onClick={() => setEditing("new")}><Plus /> Add a type</button></div>
       <div className="list-row list-head" style={{ ["--cols" as string]: "70px minmax(0,1fr) 90px 130px 110px 130px auto" }}>
-        <span>Code</span><span>Name</span><span>For</span><span>Usually valid</span><span>Remind at</span><span>Blocks work</span><span />
+        <span>Code</span><span>Name</span><span>For</span><span>Usually valid</span><span>Needed by</span><span>Blocks work</span><span />
       </div>
       <div className="list">
         {q.data?.map((t) => (
           <div key={t.id} className="list-row" style={{ ["--cols" as string]: "70px minmax(0,1fr) 90px 130px 110px 130px auto" }}>
             <span className="tag">{t.code}</span>
-            <span className="title">{t.name}{!t.active && <span className="muted"> (off)</span>}</span>
+            <span className="cell"><div className="title">{t.name}{!t.active && <span className="muted"> (off)</span>}</div>{t.rule && <div className="sub" style={{ whiteSpace: "normal" }}>{t.rule}</div>}</span>
             <span className="small hide-sm">{t.appliesTo === "STAFF" ? "Staff" : "Clients"}</span>
             <span className="small hide-sm">{t.validityMonths ? `${t.validityMonths} months` : "Uses expiry date"}</span>
-            <span className="small hide-sm">{t.reminderDays} / {t.urgentDays} days</span>
+            <span className="small hide-sm">{t.requiredWithinDays == null ? "When it applies" : t.requiredWithinDays === 0 ? "Before starting" : `${t.requiredWithinDays} days after hire`}</span>
             <span className="hide-sm">{t.blocksWork ? <span className="pill crit">Yes</span> : <span className="small muted">No</span>}</span>
             <button className="btn sm ghost icon" aria-label="Edit" onClick={() => setEditing(t)}><Pencil /></button>
           </div>
@@ -130,8 +130,8 @@ function DocTypes() {
 }
 
 function DocTypeForm({ type, onClose }: { type: DocType | null; onClose: () => void }) {
-  const [f, setF] = useState({ code: type?.code ?? "", name: type?.name ?? "", appliesTo: type?.appliesTo ?? "STAFF", validityMonths: type?.validityMonths?.toString() ?? "", reminderDays: String(type?.reminderDays ?? 40), urgentDays: String(type?.urgentDays ?? 14), blocksWork: type?.blocksWork ?? false, active: type?.active ?? true });
-  const body = { ...f, validityMonths: f.validityMonths ? Number(f.validityMonths) : null, reminderDays: Number(f.reminderDays), urgentDays: Number(f.urgentDays) };
+  const [f, setF] = useState({ code: type?.code ?? "", name: type?.name ?? "", appliesTo: type?.appliesTo ?? "STAFF", validityMonths: type?.validityMonths?.toString() ?? "", reminderDays: String(type?.reminderDays ?? 40), urgentDays: String(type?.urgentDays ?? 14), blocksWork: type?.blocksWork ?? false, active: type?.active ?? true, requiredWithinDays: type?.requiredWithinDays?.toString() ?? "", rule: type?.rule ?? "" });
+  const body = { ...f, validityMonths: f.validityMonths ? Number(f.validityMonths) : null, reminderDays: Number(f.reminderDays), urgentDays: Number(f.urgentDays), requiredWithinDays: f.requiredWithinDays === "" ? null : Number(f.requiredWithinDays), rule: f.rule || null };
   const save = useAction(() => (type ? api.patch(`/document-types/${type.id}`, body) : api.post("/document-types", body)), { invalidate: [["doc-types"]], success: "Saved", onSuccess: onClose });
   return (
     <Modal title={type ? type.name : "Add a document type"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={() => save.mutate()}>Save</button></>}>
@@ -142,6 +142,8 @@ function DocTypeForm({ type, onClose }: { type: DocType | null; onClose: () => v
         <Field label="Usually valid for (months)" hint="Used when there's an issue date but no expiry date" full><input id="dt-valid" className="input" type="number" value={f.validityMonths} onChange={(e) => setF({ ...f, validityMonths: e.target.value })} /></Field>
         <Field label="First reminder (days before)"><input id="dt-rem" className="input" type="number" value={f.reminderDays} onChange={(e) => setF({ ...f, reminderDays: e.target.value })} /></Field>
         <Field label="Urgent (days before)"><input id="dt-urg" className="input" type="number" value={f.urgentDays} onChange={(e) => setF({ ...f, urgentDays: e.target.value })} /></Field>
+        {f.appliesTo === "STAFF" && <Field label="Every staff member needs it within (days of hire)" hint="0 = before they start. Leave empty if it only applies to some staff." full><input id="dt-req" className="input" type="number" value={f.requiredWithinDays} onChange={(e) => setF({ ...f, requiredWithinDays: e.target.value })} /></Field>}
+        <Field label="Rule to remember" full><input id="dt-rule" className="input" placeholder="e.g. Classroom only. Online-only cards don't count." value={f.rule} onChange={(e) => setF({ ...f, rule: e.target.value })} /></Field>
       </div>
       <label className="check"><input type="checkbox" checked={f.blocksWork} onChange={(e) => setF({ ...f, blocksWork: e.target.checked })} /> When it expires, the staff member isn't cleared to work</label>
       <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> In use</label>

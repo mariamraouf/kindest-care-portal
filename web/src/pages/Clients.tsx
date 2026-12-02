@@ -130,7 +130,7 @@ export function ClientDetail() {
                     <div className="title">{a.service}</div>
                     <div className="sub">{fmtDay(a.startDate)} to {fmtDay(a.endDate)}{a.units ? ` · ${a.units} units` : ""}{a.rate ? ` · $${a.rate}` : ""}</div>
                   </span>
-                  <span className={`pill ${ended ? "" : "ok"}`}>{ended ? "Ended" : a.iconnectStatus}</span>
+                  <span className={`pill ${ended ? "" : a.iconnectStatus === "Approved" ? "ok" : "warn"}`}>{ended ? "Ended" : a.iconnectStatus}</span>
                   {can("authorizations.write") && <button className="btn ghost icon sm" aria-label="Edit" onClick={() => setSa(a)}><Pencil /></button>}
                 </div>
               );
@@ -251,8 +251,8 @@ function ClientForm({ client, onClose }: { client?: Client; onClose: () => void 
 }
 
 function SAForm({ clientId, sa, onClose }: { clientId: string; sa: Authorization | null; onClose: () => void }) {
-  const [f, setF] = useState({ service: sa?.service ?? SERVICES[0], startDate: sa?.startDate ?? "", endDate: sa?.endDate ?? "", units: sa?.units?.toString() ?? "", rate: sa?.rate ?? "", iconnectStatus: sa?.iconnectStatus ?? "Approved" });
-  const body = () => ({ ...f, units: f.units ? Number(f.units) : null, rate: f.rate || null });
+  const [f, setF] = useState({ service: sa?.service ?? SERVICES[0], startDate: sa?.startDate ?? "", endDate: sa?.endDate ?? "", units: sa?.units?.toString() ?? "", rate: sa?.rate ?? "", iconnectStatus: sa?.iconnectStatus ?? "Approved", rateCategory: sa?.rateCategory ?? "" });
+  const body = () => ({ ...f, units: f.units ? Number(f.units) : null, rate: f.rate || null, rateCategory: f.rateCategory || null });
   const save = useAction(() => (sa ? api.patch(`/authorizations/${sa.id}`, body()) : api.post(`/clients/${clientId}/authorizations`, body())), {
     invalidate: [["client"], ["dashboard"]], success: "Saved", onSuccess: onClose,
   });
@@ -269,7 +269,17 @@ function SAForm({ clientId, sa, onClose }: { clientId: string; sa: Authorization
         <Field label="End date"><input id="sa-end" className="input" type="date" value={f.endDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} /></Field>
         <Field label="Units"><input id="sa-units" className="input" type="number" value={f.units} onChange={(e) => setF({ ...f, units: e.target.value })} /></Field>
         <Field label="Rate ($)"><input id="sa-rate" className="input" type="number" step="0.01" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} /></Field>
-        <Field label="Status in iConnect" full><input id="sa-status" className="input" value={f.iconnectStatus} onChange={(e) => setF({ ...f, iconnectStatus: e.target.value })} /></Field>
+        <Field label="Status in iConnect" hint="Only Approved can be scheduled or billed. Anything else puts the service on hold.">
+          <select id="sa-status" className="select" value={f.iconnectStatus} onChange={(e) => setF({ ...f, iconnectStatus: e.target.value })}>
+            {["Approved", "Pending", "On hold", "Needs correction", "Ended"].map((x) => <option key={x}>{x}</option>)}
+          </select>
+        </Field>
+        <Field label="Rate category" hint="Check it matches the SA in iConnect.">
+          <select id="sa-ratecat" className="select" value={f.rateCategory} onChange={(e) => setF({ ...f, rateCategory: e.target.value })}>
+            <option value="">Choose</option>
+            {["Agency, geographic", "Agency, non-geographic", "Agency, Monroe County", "Solo, geographic", "Solo, non-geographic", "Solo, Monroe County"].map((x) => <option key={x}>{x}</option>)}
+          </select>
+        </Field>
       </div>
     </Modal>
   );

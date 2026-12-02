@@ -7,7 +7,8 @@ import { h, parse, notFound, zOptDay, zDay, zOptText, zPct, zMoney, forbidden } 
 import { requireCap, userCan } from "../auth/session.js";
 import { audit } from "../lib/audit.js";
 import { daysLeft, effectiveExpiry } from "../lib/docStatus.js";
-import { today } from "../lib/dates.js";
+import { today, addBusinessDays, addMonths } from "../lib/dates.js";
+import { ensureTask } from "../services/notify.js";
 
 export const people = Router();
 
@@ -96,6 +97,7 @@ const SABody = z.object({
   units: z.coerce.number().int().nullable().optional(),
   rate: zMoney.nullable().optional(),
   iconnectStatus: z.string().default("Approved"),
+  rateCategory: zOptText,
   notes: zOptText,
 });
 
@@ -119,6 +121,10 @@ people.patch("/authorizations/:id", requireCap("authorizations.write"), h(async 
 }));
 
 people.delete("/authorizations/:id", requireCap("authorizations.write"), h(async (req) => {
+  const cur = await db.query.serviceAuthorizations.findFirst({ where: eq(schema.serviceAuthorizations.id, String(req.params.id)) });
+  if (!cur) throw notFound("Service Authorization");
+  // Kept 5 years with the billing records (SOP-ADM-010).
+  await db.insert(schema.archivedRecords).values({ entity: "authorization", entityId: cur.id, data: cur, removedById: req.user!.id, keepUntil: addMonths(today(), 60) });
   await db.delete(schema.serviceAuthorizations).where(eq(schema.serviceAuthorizations.id, String(req.params.id)));
   await audit(req, "delete", "authorization", String(req.params.id));
   return { ok: true };
@@ -180,13 +186,36 @@ people.post("/staff", requireCap("staff.write"), h(async (req) => {
   const b = parse(StaffBody, req.body);
   const [s] = await db.insert(schema.staff).values(b).returning();
   await audit(req, "create", "staff", s.id);
+  // SOP-ADM-008: report new employment in the Clearinghouse within 10 business days.
+  await ensureTask({
+    sourceKey: `clearinghouse:${s.id}:hired`,
+    title: `Add ${s.firstName} ${s.lastName} to the Clearinghouse roster`,
+    description: "Report the new employment in the Care Provider Background Screening Clearinghouse within 10 business days. Make sure Level 2 screening is cleared (not pending) before they start.",
+    tag: "Staff",
+    priority: "HIGH",
+    dueDate: addBusinessDays(s.hireDate ?? today(), 10),
+    link: `/staff/${s.id}`,
+  });
   return s;
 }));
 
 people.patch("/staff/:id", requireCap("staff.write"), h(async (req) => {
   const b = parse(StaffBody.partial(), req.body);
+  const before = await db.query.staff.findFirst({ where: eq(schema.staff.id, String(req.params.id)) });
   const [s] = await db.update(schema.staff).set(b).where(eq(schema.staff.id, String(req.params.id))).returning();
   if (!s) throw notFound("Staff member");
+  if (before?.active && b.active === false) {
+    // SOP-ADM-008: employment-status changes go to the Clearinghouse within 10 business days.
+    await ensureTask({
+      sourceKey: `clearinghouse:${s.id}:left:${today()}`,
+      title: `Update the Clearinghouse: ${s.firstName} ${s.lastName} has left`,
+      description: "Report the change in employment status in the Clearinghouse within 10 business days. Turn off their portal and iConnect access.",
+      tag: "Staff",
+      priority: "HIGH",
+      dueDate: addBusinessDays(today(), 10),
+      link: `/staff/${s.id}`,
+    });
+  }
   await audit(req, "update", "staff", s.id, { fields: Object.keys(b) });
   return s;
 }));

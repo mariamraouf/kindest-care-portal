@@ -157,6 +157,13 @@ work.post("/incidents/:id/sent", requireCap("incidents.write"), h(async (req) =>
   return i;
 }));
 
+work.post("/incidents/:id/wsc", requireCap("incidents.write"), h(async (req) => {
+  const [i] = await db.update(schema.incidents).set({ wscNotifiedAt: new Date() }).where(eq(schema.incidents.id, String(req.params.id))).returning();
+  if (!i) throw notFound("Incident");
+  await audit(req, "wsc_notified", "incident", i.id);
+  return i;
+}));
+
 work.post("/incidents/:id/hotline", requireCap("incidents.write"), h(async (req) => {
   const b = parse(z.object({ reference: zOptText }), req.body);
   const [i] = await db
@@ -188,6 +195,8 @@ const LogBody = z.object({
   timeIn: z.string().regex(/^\d{2}:\d{2}$/, "Use a time like 08:00"),
   timeOut: z.string().regex(/^\d{2}:\d{2}$/, "Use a time like 16:00"),
   inPerson: z.boolean().default(true),
+  evv: z.enum(["gps", "manual", "exempt"]).nullable().optional(),
+  evvReason: zOptText,
   notes: z.string().trim().min(1),
   followUp: zOptText,
   staffId: z.string().optional(),
@@ -200,6 +209,13 @@ work.post("/logs", h(async (req) => {
   const staffId = isOffice && b.staffId ? b.staffId : req.user!.staffId;
   if (!staffId) throw badRequest("Your account isn't linked to a staff record yet. Ask the administrator to link it.");
   if (b.serviceDate > today()) throw badRequest("You can't log a service for a future date");
+  if (/personal supports|respite/i.test(b.service)) {
+    if (!b.evv) throw badRequest(`${b.service} needs EVV. Choose how the visit was verified in iConnect.`);
+    if (b.evv === "manual" && !b.evvReason) throw badRequest("A hand-entered EVV visit needs a written reason.");
+  } else {
+    b.evv = null;
+    b.evvReason = null;
+  }
   const [l] = await db.insert(schema.serviceLogs).values({ ...b, staffId, source: "portal" }).returning();
   await audit(req, "create", "service_log", l.id);
   return l;

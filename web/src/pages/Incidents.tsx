@@ -80,6 +80,7 @@ export function IncidentDetail() {
   const saveDraft = useAction(() => api.patch(`/incidents/${id}`, { draft, status: "IN_REVIEW" }), { invalidate: inv, success: "Draft saved" });
   const redraft = useAction(() => api.post(`/incidents/${id}/redraft`), { invalidate: inv, success: "Draft refreshed", onSuccess: () => setDraft(null) });
   const sent = useAction(() => api.post(`/incidents/${id}/sent`), { invalidate: inv, success: "Marked as sent to APD" });
+  const wsc = useAction(() => api.post(`/incidents/${id}/wsc`), { invalidate: inv, success: "Marked as told" });
   const hotline = useAction(() => api.post(`/incidents/${id}/hotline`, { reference: hotlineRef || null }), { invalidate: inv, success: "Hotline call logged" });
   const follow = useAction(() => api.post(`/incidents/${id}/follow-up`, { note }), { invalidate: inv, success: "Note added", onSuccess: () => setNote("") });
   const close = useAction(() => api.patch(`/incidents/${id}`, { status: "CLOSED" }), { invalidate: inv, success: "Incident closed" });
@@ -143,6 +144,15 @@ export function IncidentDetail() {
               <dt>Actions taken</dt><dd className="pre">{i.actionsTaken ?? "Not given"}</dd>
               <dt>Received</dt><dd>{fmtDateTime(i.receivedAt)}</dd>
             </dl>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head"><h2>Support coordinator</h2>{i.wscNotifiedAt && <span className="pill ok">Told</span>}</div>
+            <div className="panel-body">
+              {i.wscNotifiedAt ? <p>Told on {fmtDateTime(i.wscNotifiedAt)}.</p> : (
+                <div className="row fix"><span className="small muted grow">Let the client's WSC know, with only what they need.</span><button className="btn" onClick={() => wsc.mutate()}>Mark as told</button></div>
+              )}
+            </div>
           </section>
 
           <section className="panel">

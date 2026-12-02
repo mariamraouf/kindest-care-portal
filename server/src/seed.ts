@@ -8,6 +8,7 @@ import { env } from "./env.js";
 import { runJob } from "./jobs/scheduler.js";
 import { computeSplit } from "./services/rent.js";
 import { createIncident } from "./services/incidents.js";
+import { DEFAULT_DOCUMENT_TYPES } from "./db/defaults.js";
 
 if (env.NODE_ENV === "production" && !env.DEMO_MODE && process.env.ALLOW_SEED !== "yes") {
   console.error("Refusing to seed example data in production.");
@@ -40,28 +41,7 @@ async function main() {
   await reset();
 
   // ---------- Document types (from the agency's SOP manual) ----------
-  const types = await db
-    .insert(schema.documentTypes)
-    .values([
-      { code: "DL", name: "Driver's license", appliesTo: "STAFF", blocksWork: true },
-      { code: "AUTO", name: "Car insurance", appliesTo: "STAFF", blocksWork: true },
-      { code: "MAV", name: "Medication administration validation", appliesTo: "STAFF", validityMonths: 12, blocksWork: true },
-      { code: "CPR", name: "CPR and First Aid", appliesTo: "STAFF", validityMonths: 24, blocksWork: true },
-      { code: "L2", name: "Level 2 background screening", appliesTo: "STAFF", validityMonths: 60, reminderDays: 90, blocksWork: true },
-      { code: "HIPAA", name: "HIPAA training", appliesTo: "STAFF", validityMonths: 12 },
-      { code: "ZT", name: "Zero Tolerance training", appliesTo: "STAFF", validityMonths: 36 },
-      { code: "DCCC", name: "Direct Care Core Competencies", appliesTo: "STAFF" },
-      { code: "INSV", name: "Annual in-service hours (18)", appliesTo: "STAFF", validityMonths: 12 },
-      { code: "SP", name: "Support plan", appliesTo: "CLIENT", validityMonths: 12 },
-      { code: "IP", name: "Implementation plan", appliesTo: "CLIENT", validityMonths: 12 },
-      { code: "QS", name: "Quarterly summary", appliesTo: "CLIENT" },
-      { code: "MED", name: "Annual medical form", appliesTo: "CLIENT", validityMonths: 12 },
-      { code: "CONSENT", name: "Informed consent for medication", appliesTo: "CLIENT", validityMonths: 12 },
-      { code: "HOUSING", name: "Housing survey", appliesTo: "CLIENT", validityMonths: 12 },
-      { code: "BASP", name: "Behavior Assessment and Support Plan", appliesTo: "CLIENT", validityMonths: 12 },
-      { code: "MCARD", name: "Medicaid card", appliesTo: "CLIENT" },
-    ])
-    .returning();
+  const types = await db.insert(schema.documentTypes).values(DEFAULT_DOCUMENT_TYPES).returning();
   const type = (code: string) => types.find((t) => t.code === code)!.id;
 
   // ---------- Staff ----------
@@ -238,19 +218,34 @@ async function main() {
     doc("SP", { clientId: lp.id }, 330),
   ]);
 
+  // Everyone else's required screening and training is on file, except Jerome, who is missing two
+  // one-time trainings so the "missing required documents" check has something to show.
+  const have = new Set((await db.select({ s: schema.documents.staffId, t: schema.documents.typeId }).from(schema.documents)).map((r) => `${r.s}:${r.t}`));
+  const filler = [];
+  for (const s of staff) {
+    for (const t of types.filter((x) => x.appliesTo === "STAFF" && x.requiredWithinDays !== null)) {
+      if (have.has(`${s.id}:${t.id}`)) continue;
+      if (s.id === jerome.id && (t.code === "HIV" || t.code === "SSWI")) continue;
+      const issued = addDays(s.hireDate!, Math.max(0, (t.requiredWithinDays ?? 0) - 10));
+      const fresh = t.validityMonths ? addDays(T, -60) : issued; // repeating ones were renewed recently
+      filler.push({ ...doc(t.code, { staffId: s.id }, null), issueDate: fresh, oneDriveUrl: null });
+    }
+  }
+  if (filler.length) await db.insert(schema.documents).values(filler);
+
   // ---------- Service logs for last week (some with problems for the review to catch) ----------
   const lastWeek = addDays(weekStart(T), -7);
   const day = (n: number) => addDays(lastWeek, n);
   await db.insert(schema.serviceLogs).values([
     { staffId: tanya.id, clientId: jd.id, serviceDate: day(0), service: "Supported Living", timeIn: "09:00", timeOut: "13:00", notes: "Helped James plan and cook a simple pasta meal. He measured the ingredients himself and followed the picture recipe. Worked on his goal to cook on his own; he needed two prompts." },
     { staffId: tanya.id, clientId: jd.id, serviceDate: day(1), service: "Supported Living", timeIn: "09:00", timeOut: "13:00", notes: "Rode the bus with James to the day program and back. He paid his own fare and recognized his stop. Bus goal progressing well." },
-    { staffId: tanya.id, clientId: jd.id, serviceDate: day(2), service: "Personal Supports", timeIn: "14:00", timeOut: "18:00", notes: "Went grocery shopping with his weekly budget of $60. James kept a running total on his phone and stayed under budget." },
+    { staffId: tanya.id, clientId: jd.id, serviceDate: day(2), service: "Personal Supports", timeIn: "14:00", timeOut: "18:00", evv: "gps", notes: "Went grocery shopping with his weekly budget of $60. James kept a running total on his phone and stayed under budget." },
     { staffId: tanya.id, clientId: rm.id, serviceDate: day(2), service: "Supported Living", timeIn: "17:00", timeOut: "19:00", notes: "Same as yesterday." },
     { staffId: marcus.id, clientId: tw.id, serviceDate: day(0), service: "Residential Habilitation Intensive Behavior", timeIn: "07:00", timeOut: "15:00", notes: "Terrence got upset at breakfast when his cereal ran out. Prompted him to use his breathing coping skill and he calmed down within five minutes without aggression. Cleaned his room with one prompt." },
     { staffId: marcus.id, clientId: tw.id, serviceDate: day(1), service: "Residential Habilitation Intensive Behavior", timeIn: "07:00", timeOut: "15:00", notes: "Good day." },
-    { staffId: denise.id, clientId: ak.id, serviceDate: day(3), service: "Respite", timeIn: "15:00", timeOut: "19:00", notes: "Played a board game with Amira and practiced turn-taking. She waited for her turn with one reminder. Followed her picture schedule for snack, homework and bath." },
+    { staffId: denise.id, clientId: ak.id, serviceDate: day(3), service: "Respite", timeIn: "15:00", timeOut: "19:00", evv: "manual", notes: "Played a board game with Amira and practiced turn-taking. She waited for her turn with one reminder. Followed her picture schedule for snack, homework and bath." },
     { staffId: denise.id, clientId: lp.id, serviceDate: day(4), service: "Supported Employment", timeIn: "10:00", timeOut: "09:00", notes: "Job coaching at the grocery store. Lionel arrived on time and stocked the cereal aisle with minimal support. Talked with his supervisor about next week's shifts." },
-    { staffId: jerome.id, clientId: rm.id, serviceDate: day(3), service: "Personal Supports", timeIn: "10:00", timeOut: "12:00", notes: "Took Rosa to the community center art class. She joined in with the group and talked with two other members. Reminded her about her noon medication and she took it on time." },
+    { staffId: jerome.id, clientId: rm.id, serviceDate: day(3), service: "Personal Supports", timeIn: "10:00", timeOut: "12:00", evv: "gps", notes: "Took Rosa to the community center art class. She joined in with the group and talked with two other members. Reminded her about her noon medication and she took it on time." },
   ]);
 
   // ---------- Rent: this month for both homes, with bills ----------

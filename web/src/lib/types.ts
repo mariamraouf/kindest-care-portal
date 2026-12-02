@@ -11,7 +11,7 @@ export type Me = {
   requireMfa: boolean;
 };
 
-export type DocType = { id: string; code: string; name: string; appliesTo: "CLIENT" | "STAFF"; validityMonths: number | null; reminderDays: number; urgentDays: number; blocksWork: boolean; active: boolean };
+export type DocType = { id: string; code: string; name: string; appliesTo: "CLIENT" | "STAFF"; validityMonths: number | null; reminderDays: number; urgentDays: number; blocksWork: boolean; requiredWithinDays?: number | null; rule?: string | null; active: boolean };
 export type Doc = {
   id: string; typeId: string; type: DocType; clientId: string | null; staffId: string | null; title: string;
   fileName: string | null; oneDriveUrl: string | null; issueDate: string | null; expiryDate: string | null;
@@ -22,7 +22,7 @@ export type Doc = {
 export type Check = { key: string; label: string; status: "ok" | "warn" | "fail"; detail?: string | null };
 export type CheckResult = { checks: Check[]; status: "passed" | "needs_review"; failed: number; warnings: number };
 export type Home = { id: string; name: string; address: string; landlordName: string | null; landlordEmail: string | null; rentPortalUrl: string | null; monthlyRent: string; agencySharePct: string; active: boolean; utilityAccounts: { kind: string; provider: string; account?: string; billsByEmail: boolean; requestEmail?: string }[]; clients?: Client[] };
-export type Authorization = { id: string; clientId: string; service: string; startDate: string; endDate: string; units: number | null; rate: string | null; iconnectStatus: string; notes: string | null };
+export type Authorization = { id: string; clientId: string; service: string; startDate: string; endDate: string; units: number | null; rate: string | null; iconnectStatus: string; rateCategory?: string | null; notes: string | null };
 export type Client = {
   id: string; code: string; firstName: string; lastName: string; dateOfBirth: string | null; medicaidId: string | null; services: string[];
   homeId: string | null; home?: Home | null; supportCoordinatorName: string | null; supportCoordinatorEmail: string | null;
@@ -38,7 +38,7 @@ export type Incident = {
   id: string; clientId: string | null; staffId: string | null; reportedBy: string; occurredAt: string; receivedAt: string;
   severity: "CRITICAL" | "REPORTABLE"; category: string; location: string | null; description: string; actionsTaken: string | null;
   draft: string | null; status: "NEW" | "DRAFTED" | "IN_REVIEW" | "SENT_TO_APD" | "FOLLOW_UP" | "CLOSED";
-  oralDeadline: string | null; writtenDeadline: string; sentToApdAt: string | null; hotlineCalled: boolean; hotlineRef: string | null;
+  oralDeadline: string | null; writtenDeadline: string; sentToApdAt: string | null; hotlineCalled: boolean; hotlineRef: string | null; wscNotifiedAt?: string | null;
   followUps: { at: string; by: string; note: string }[];
   client?: Partial<Client> | null; staff?: Partial<Staff> | null;
 };
@@ -52,7 +52,7 @@ export type Task = {
   dueDate: string | null; assigneeId: string | null; assignee?: { id: string; name: string } | null; tag: string | null; link: string | null; position: number; completedAt: string | null;
 };
 export type Email = { id: string; to: string; cc: string | null; subject: string; body: string; attachments: { name: string; url: string }[]; status: string; purpose: string; createdAt: string; sentAt: string | null; error: string | null };
-export type ServiceLog = { id: string; staffId: string; clientId: string; serviceDate: string; service: string; timeIn: string; timeOut: string; inPerson: boolean; notes: string; followUp: string | null; client?: { id?: string; code: string }; staff?: { id: string; firstName: string; lastName: string }; corrections?: Correction[] };
+export type ServiceLog = { id: string; staffId: string; clientId: string; serviceDate: string; service: string; timeIn: string; timeOut: string; inPerson: boolean; evv?: string | null; evvReason?: string | null; notes: string; followUp: string | null; client?: { id?: string; code: string }; staff?: { id: string; firstName: string; lastName: string }; corrections?: Correction[] };
 export type Correction = { id: string; logReviewId: string | null; serviceLogId: string | null; staffId: string; issue: string; status: "OPEN" | "RESUBMITTED" | "RESOLVED"; staffReply: string | null; createdAt: string; serviceLog?: ServiceLog | null };
 export type Person = { id: string; name: string; role: Role };
 export const TASK_TAGS = ["Clients", "Staff", "Homes", "Incidents", "Compliance", "Admin"] as const;

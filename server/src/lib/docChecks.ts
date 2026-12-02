@@ -102,6 +102,11 @@ export function checkDocument(i: CheckInput): CheckResult {
     }
   }
 
+  // CPR and First Aid must be classroom with a certified trainer (SOP-ADM-009).
+  if (i.type?.code === "CPR" && i.text && /\bonline\b|\be-?learning\b|\bweb-?based\b/i.test(i.text) && !/skills (session|check|test)|in[- ]person|classroom|hands[- ]on/i.test(i.text)) {
+    add("cpr_online", "Classroom CPR", "fail", "This card looks online-only. APD needs a classroom course with a certified trainer.");
+  }
+
   // 5. Already on file?
   if (i.duplicateOf) add("duplicate", "Already on file", "warn", `The same document${i.duplicateOf.expiryDate ? ` (expiring ${fmt(i.duplicateOf.expiryDate)})` : ""} is already on file for this person.`);
 

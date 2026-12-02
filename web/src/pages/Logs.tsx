@@ -86,14 +86,15 @@ export function ServiceLogForm({ onDone, forStaff }: { onDone?: () => void; forS
   const toast = useToast();
   const clients = useGet<{ id: string; code: string; firstName: string; services: string[] }[]>(["me-clients"], "/me/clients");
   const staff = useGet<Staff[]>(["staff"], forStaff ? "/staff" : null);
-  const [f, setF] = useState({ staffId: "", clientId: "", serviceDate: todayIso(), service: "", timeIn: "09:00", timeOut: "13:00", inPerson: true, notes: "", followUp: "" });
+  const [f, setF] = useState({ staffId: "", clientId: "", serviceDate: todayIso(), service: "", timeIn: "09:00", timeOut: "13:00", inPerson: true, evv: "", evvReason: "", notes: "", followUp: "" });
+  const needsEvv = /personal supports|respite/i.test(f.service);
   const client = clients.data?.find((c) => c.id === f.clientId);
   const services = client?.services.length ? client.services : SERVICES;
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await api.post("/logs", { ...f, staffId: f.staffId || undefined, followUp: f.followUp || null });
+      await api.post("/logs", { ...f, staffId: f.staffId || undefined, followUp: f.followUp || null, evv: needsEvv ? f.evv || null : null, evvReason: f.evvReason || null });
       toast("Service log saved");
       setF({ ...f, notes: "", followUp: "" });
       onDone?.();
@@ -129,12 +130,25 @@ export function ServiceLogForm({ onDone, forStaff }: { onDone?: () => void; forS
         <Field label="Time in"><input id="l-in" className="input" type="time" value={f.timeIn} onChange={(e) => setF({ ...f, timeIn: e.target.value })} /></Field>
         <Field label="Time out"><input id="l-out" className="input" type="time" value={f.timeOut} onChange={(e) => setF({ ...f, timeOut: e.target.value })} /></Field>
       </div>
+      {needsEvv && (
+        <Field label="EVV in iConnect" hint="Personal Supports and Respite must be started and ended in the iConnect EVV site with GPS on.">
+          <select id="l-evv" className="select" value={f.evv} onChange={(e) => setF({ ...f, evv: e.target.value })}>
+            <option value="">Choose one</option>
+            <option value="gps">Started and ended in EVV with GPS</option>
+            <option value="manual">Entered by hand (needs a reason)</option>
+            <option value="exempt">Not required (live-in or licensed home)</option>
+          </select>
+        </Field>
+      )}
+      {needsEvv && f.evv === "manual" && (
+        <Field label="Why was EVV entered by hand?"><input id="l-evv-reason" className="input" placeholder="e.g. no phone signal at the house" value={f.evvReason} onChange={(e) => setF({ ...f, evvReason: e.target.value })} /></Field>
+      )}
       <Field label="What did you do, and how did it help with their goals?" hint="Be specific to today. Copied or very short notes get sent back." full>
         <textarea id="l-notes" className="textarea" style={{ minHeight: 120 }} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
       </Field>
       <Field label="Any health or safety follow-up needed?" full><input id="l-follow" className="input" value={f.followUp} onChange={(e) => setF({ ...f, followUp: e.target.value })} /></Field>
       <label className="check full"><input type="checkbox" checked={f.inPerson} onChange={(e) => setF({ ...f, inPerson: e.target.checked })} /> In person (untick for telehealth)</label>
-      <div className="full"><button className="btn primary" disabled={busy || !f.clientId || !f.service || !f.notes.trim() || (forStaff && !f.staffId)} onClick={save}>{busy ? "Saving…" : "Save service log"}</button></div>
+      <div className="full"><button className="btn primary" disabled={busy || !f.clientId || !f.service || !f.notes.trim() || (forStaff && !f.staffId) || (needsEvv && (!f.evv || (f.evv === "manual" && !f.evvReason.trim())))} onClick={save}>{busy ? "Saving…" : "Save service log"}</button></div>
     </div>
   );
 }
