@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import multer from "multer";
-import { eq, and, desc, asc, inArray, isNotNull, type SQL } from "drizzle-orm";
+import { eq, and, desc, asc, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { h, parse, notFound, badRequest, forbidden, zOptDay, zOptText } from "../lib/http.js";
 import { requireCap, userCan } from "../auth/session.js";
@@ -9,9 +9,9 @@ import { audit } from "../lib/audit.js";
 import { statusFor, daysLeft, effectiveExpiry } from "../lib/docStatus.js";
 import { today } from "../lib/dates.js";
 import { ai } from "../services/ai.js";
-import { loadCandidates } from "../services/candidates.js";
-import { extractText } from "../services/extractText.js";
 import { linkRenewal, suggestedFileName } from "../services/documents.js";
+import { readAndSuggest, checkFields, saveChecked, readCache } from "../services/documentIntake.js";
+import { ensureTask } from "../services/notify.js";
 import { oneDrive } from "../services/onedrive.js";
 import { docStatusEnum, personKindEnum } from "../db/schema.js";
 
@@ -58,6 +58,7 @@ documents.get("/documents", requireCap("documents.read"), h(async (req) => {
   const conds: SQL[] = [];
   const status = String(req.query.status ?? "");
   if (status === "attention") conds.push(inArray(schema.documents.status, ["EXPIRED", "URGENT", "EXPIRING"]));
+  else if (status === "review") conds.push(or(eq(schema.documents.checkStatus, "needs_review"), isNull(schema.documents.verifiedAt))!);
   else if (status && (docStatusEnum.enumValues as readonly string[]).includes(status)) conds.push(eq(schema.documents.status, status as never));
   if (req.query.typeId) conds.push(eq(schema.documents.typeId, String(req.query.typeId)));
   if (req.query.kind === "CLIENT") conds.push(isNotNull(schema.documents.clientId));
@@ -87,40 +88,29 @@ const DocBody = z.object({
   typeId: z.string(),
   clientId: z.string().nullable().optional(),
   staffId: z.string().nullable().optional(),
-  title: z.string().trim().optional(),
   fileName: zOptText,
   oneDriveUrl: zOptText,
   issueDate: zOptDay,
   expiryDate: zOptDay,
-  readByAi: z.boolean().optional(),
   aiConfidence: z.number().nullable().optional(),
   notes: zOptText,
+  intakeId: z.string().nullable().optional(), // links the save to the uploaded file, so the checks can compare against it
 });
 
-async function saveDocument(b: z.infer<typeof DocBody>, verifiedBy: string | null) {
-  if (!b.clientId && !b.staffId) throw badRequest("Choose who this document belongs to");
-  const type = await db.query.documentTypes.findFirst({ where: eq(schema.documentTypes.id, b.typeId) });
-  if (!type) throw badRequest("Choose a document type");
-  const status = statusFor({ expiryDate: b.expiryDate ?? null, issueDate: b.issueDate ?? null }, type, today());
-  const [d] = await db
-    .insert(schema.documents)
-    .values({
-      ...b,
-      title: b.title || type.name,
-      status,
-      verifiedById: verifiedBy,
-      verifiedAt: verifiedBy ? new Date() : null,
-    })
-    .returning();
-  await linkRenewal(d.id);
-  return d;
-}
-
+/** Office adds a document. The person saving it has looked at the checks, so it's marked as checked. */
 documents.post("/documents", requireCap("documents.write"), h(async (req) => {
   const b = parse(DocBody, req.body);
-  const d = await saveDocument(b, req.user!.id);
-  await audit(req, "create", "document", d.id);
-  return d;
+  const read = readCache(b.intakeId, req.user!.id);
+  try {
+    const { document, result } = await saveChecked(
+      { ...b, clientId: b.clientId ?? null, staffId: b.staffId ?? null, issueDate: b.issueDate ?? null, expiryDate: b.expiryDate ?? null },
+      { read, verifiedBy: req.user!.id, source: "portal" },
+    );
+    await audit(req, "create", "document", document.id, { check: result.status });
+    return { ...document, check: result };
+  } catch (e) {
+    throw badRequest((e as Error).message);
+  }
 }));
 
 documents.patch("/documents/:id", requireCap("documents.write"), h(async (req) => {
@@ -130,19 +120,30 @@ documents.patch("/documents/:id", requireCap("documents.write"), h(async (req) =
   const merged = { ...cur, ...b };
   const type = b.typeId ? await db.query.documentTypes.findFirst({ where: eq(schema.documentTypes.id, b.typeId) }) : cur.type;
   const status = statusFor(merged, type!, today());
-  const [d] = await db.update(schema.documents).set({ ...b, status, lastReminderAt: null }).where(eq(schema.documents.id, cur.id)).returning();
+  const check = await checkFields(
+    { typeId: merged.typeId, clientId: merged.clientId ?? null, staffId: merged.staffId ?? null, issueDate: merged.issueDate ?? null, expiryDate: merged.expiryDate ?? null },
+    null,
+    cur.id,
+  );
+  const { intakeId: _i, ...fields } = b;
+  const [d] = await db
+    .update(schema.documents)
+    .set({ ...fields, status, lastReminderAt: null, checks: check.checks, checkStatus: check.status })
+    .where(eq(schema.documents.id, cur.id))
+    .returning();
   await linkRenewal(d.id);
-  await audit(req, "update", "document", d.id, { fields: Object.keys(b) });
+  await audit(req, "update", "document", d.id, { fields: Object.keys(fields) });
   return d;
 }));
 
 documents.post("/documents/:id/verify", requireCap("documents.write"), h(async (req) => {
   const [d] = await db
     .update(schema.documents)
-    .set({ verifiedById: req.user!.id, verifiedAt: new Date() })
+    .set({ verifiedById: req.user!.id, verifiedAt: new Date(), checkStatus: "passed" })
     .where(eq(schema.documents.id, String(req.params.id)))
     .returning();
   if (!d) throw notFound("Document");
+  await db.update(schema.tasks).set({ status: "DONE", completedAt: new Date() }).where(eq(schema.tasks.sourceKey, `doccheck:${d.id}`));
   await audit(req, "verify", "document", d.id);
   return d;
 }));
@@ -156,26 +157,26 @@ documents.delete("/documents/:id", requireCap("documents.write"), h(async (req) 
 }));
 
 /**
- * Step 1 of adding a document: upload the file. The AI reads it and suggests the type, person and dates.
- * Nothing is saved until someone confirms (step 2, POST /documents).
- * Staff can upload their own renewals; the office checks them.
+ * Step 1 of adding a document: upload the file. It's read on this server (text or OCR), the fields are
+ * suggested, and the accuracy check runs. Nothing is saved until someone confirms.
  */
 documents.post("/documents/intake", upload.single("file"), h(async (req) => {
   const isOffice = userCan(req, "documents.write");
   if (!isOffice && !req.user?.staffId) throw forbidden();
   if (!req.file) throw badRequest("Choose a file to upload");
-  const text = await extractText(req.file.originalname, req.file.buffer);
-  const candidates = await loadCandidates();
-  if (!isOffice) {
-    // Staff only ever match to themselves.
-    candidates.clients = [];
-    candidates.staff = candidates.staff.filter((s) => s.id === req.user!.staffId);
-  }
-  const suggestion = await ai.extractDocument({ fileName: req.file.originalname, text, candidates });
-  if (!isOffice) {
-    suggestion.personKind = "STAFF";
-    suggestion.personId = req.user!.staffId;
-  }
+  const { intakeId, extracted, suggestion, candidates } = await readAndSuggest(req.file.originalname, req.file.buffer, {
+    userId: req.user!.id,
+    onlyStaffId: isOffice ? null : req.user!.staffId,
+  });
+  const typeId = suggestion.typeCode ? ((await db.query.documentTypes.findFirst({ where: eq(schema.documentTypes.code, suggestion.typeCode) }))?.id ?? null) : null;
+  const fields = {
+    typeId,
+    clientId: suggestion.personKind === "CLIENT" ? suggestion.personId : null,
+    staffId: suggestion.personKind === "STAFF" ? suggestion.personId : null,
+    issueDate: suggestion.issueDate,
+    expiryDate: suggestion.expiryDate,
+  };
+  const check = await checkFields(fields, { text: extracted.text, method: extracted.method, confidence: extracted.ocrConfidence });
 
   let oneDriveUrl: string | null = null;
   let fileName = req.file.originalname;
@@ -192,18 +193,65 @@ documents.post("/documents/intake", upload.single("file"), h(async (req) => {
       ext,
     });
     const folder = suggestion.personKind === "CLIENT" ? `Kindest Care/Clients/${client?.code ?? "Unsorted"}` : `Kindest Care/Staff/${st ? `${st.lastName}, ${st.firstName}` : "Unsorted"}`;
-    const item = await oneDrive.upload(folder, fileName, req.file.buffer);
-    oneDriveUrl = item.webUrl;
+    try {
+      const item = await oneDrive.upload(folder, fileName, req.file.buffer);
+      oneDriveUrl = item.webUrl;
+    } catch (e) {
+      console.error("OneDrive upload failed", (e as Error).message);
+    }
   }
-  await audit(req, "upload", "document_intake", null, { fileName: req.file.originalname, matched: !!suggestion.personId });
-  return { suggestion, fileName, oneDriveUrl, textFound: text.length > 0, aiName: ai.name };
+  await audit(req, "upload", "document_intake", null, { fileName: req.file.originalname, matched: !!suggestion.personId, read: extracted.method });
+  return {
+    intakeId,
+    suggestion,
+    fields,
+    fileName,
+    oneDriveUrl,
+    read: { method: extracted.method, confidence: extracted.ocrConfidence, pages: extracted.pages },
+    check,
+    aiName: ai.name,
+  };
 }));
 
-/** Staff confirm their own upload; it's saved unverified for the office to check. */
+/** Re-runs the accuracy check while someone edits the fields. */
+documents.post("/documents/check", h(async (req) => {
+  const isOffice = userCan(req, "documents.write");
+  if (!isOffice && !req.user?.staffId) throw forbidden();
+  const b = parse(DocBody.partial(), req.body);
+  const read = readCache(b.intakeId, req.user!.id);
+  return checkFields(
+    {
+      typeId: b.typeId ?? null,
+      clientId: isOffice ? (b.clientId ?? null) : null,
+      staffId: isOffice ? (b.staffId ?? null) : req.user!.staffId,
+      issueDate: b.issueDate ?? null,
+      expiryDate: b.expiryDate ?? null,
+    },
+    read,
+  );
+}));
+
+/** Staff add their own document; it's saved unchecked for the office to confirm. */
 documents.post("/documents/mine", h(async (req) => {
   if (!req.user?.staffId) throw forbidden();
   const b = parse(DocBody, req.body);
-  const d = await saveDocument({ ...b, staffId: req.user.staffId, clientId: null }, null);
-  await audit(req, "create", "document", d.id, { byStaff: true });
-  return d;
+  const read = readCache(b.intakeId, req.user.id);
+  try {
+    const { document, result } = await saveChecked(
+      { ...b, staffId: req.user.staffId, clientId: null, issueDate: b.issueDate ?? null, expiryDate: b.expiryDate ?? null },
+      { read, verifiedBy: null, source: "staff" },
+    );
+    await ensureTask({
+      sourceKey: `doccheck:${document.id}`,
+      title: `Check ${req.user.name}'s new ${document.title.toLowerCase()}`,
+      description: result.status === "passed" ? "All checks passed. Open it and confirm." : "Some checks need a look.",
+      tag: "Staff",
+      priority: result.status === "passed" ? "NORMAL" : "HIGH",
+      link: `/staff/${req.user.staffId}`,
+    });
+    await audit(req, "create", "document", document.id, { byStaff: true, check: result.status });
+    return { ...document, check: result };
+  } catch (e) {
+    throw badRequest((e as Error).message);
+  }
 }));

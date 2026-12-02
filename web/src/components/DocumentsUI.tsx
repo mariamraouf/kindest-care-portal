@@ -1,25 +1,46 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Upload, ExternalLink, Sparkles, Pencil } from "lucide-react";
+import { Upload, ExternalLink, Sparkles, Pencil, CheckCircle2, AlertTriangle, XCircle, ShieldCheck } from "lucide-react";
 import { api, useAction, useGet } from "../lib/hooks";
 import { Callout, ConfirmButton, DocPill, Field, Modal, Empty } from "./ui";
 import { daysLabel, fmtDay, personName } from "../lib/format";
-import type { Client, Doc, DocType, Staff } from "../lib/types";
+import type { CheckResult, Client, Doc, DocType, Staff } from "../lib/types";
 
-type Suggestion = {
-  suggestion: {
-    typeCode: string | null; personKind: "CLIENT" | "STAFF" | null; personId: string | null;
-    issueDate: string | null; expiryDate: string | null; title: string; confidence: number; reasons: string[];
-  };
+type Intake = {
+  intakeId: string;
+  suggestion: { typeCode: string | null; personKind: "CLIENT" | "STAFF" | null; personId: string | null; confidence: number; reasons: string[] };
+  fields: { typeId: string | null; clientId: string | null; staffId: string | null; issueDate: string | null; expiryDate: string | null };
   fileName: string;
   oneDriveUrl: string | null;
-  textFound: boolean;
+  read: { method: "text" | "ocr" | "none"; confidence: number | null; pages: number };
+  check: CheckResult;
+};
+
+/** The accuracy check: each item with a tick, a warning or a cross. */
+export function CheckList({ result, compact }: { result: CheckResult; compact?: boolean }) {
+  const items = compact ? result.checks.filter((c) => c.status !== "ok") : result.checks;
+  return (
+    <div className="checks">
+      {items.map((c) => (
+        <div key={c.key} className={`check ${c.status}`}>
+          {c.status === "ok" ? <CheckCircle2 size={15} /> : c.status === "warn" ? <AlertTriangle size={15} /> : <XCircle size={15} />}
+          <div><b>{c.label}</b>{c.detail && <span className="muted"> · {c.detail}</span>}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const METHOD: Record<Intake["read"]["method"], string> = {
+  text: "Read from the PDF's text",
+  ocr: "Read from the picture (scan or photo)",
+  none: "No writing could be read from this file",
 };
 
 /**
- * Add a document: upload the file and the AI fills the form in, or fill it in by hand.
- * Nothing is saved until "Save document" is pressed.
- * `mine` = a staff member adding their own document (saved for the office to check).
+ * Add a document: upload the file, it's read (PDFs, scans and phone photos), the form is filled in,
+ * and every field is checked against what's written on the document. Nothing is saved until "Save" is pressed.
+ * `mine` = a staff member adding their own document (saved for the office to confirm).
  */
 export function AddDocument({ onClose, preset, mine }: { onClose: () => void; preset?: { clientId?: string; staffId?: string }; mine?: boolean }) {
   const types = useGet<DocType[]>(["doc-types"], "/document-types");
@@ -28,7 +49,9 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
   const fileRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [reading, setReading] = useState(false);
-  const [ai, setAi] = useState<Suggestion | null>(null);
+  const [intake, setIntake] = useState<Intake | null>(null);
+  const [check, setCheck] = useState<CheckResult | null>(null);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     personKind: (preset?.staffId || mine ? "STAFF" : "CLIENT") as "CLIENT" | "STAFF",
@@ -43,23 +66,32 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
   });
   const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
+  const payload = () => ({
+    intakeId: intake?.intakeId ?? null,
+    typeId: form.typeId || null,
+    clientId: form.personKind === "CLIENT" ? form.clientId || null : null,
+    staffId: form.personKind === "STAFF" ? form.staffId || null : null,
+    issueDate: form.issueDate || null,
+    expiryDate: form.expiryDate || null,
+  });
+
   const read = async (file: File) => {
     setReading(true);
     setError(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const r = await api.upload<Suggestion>("/documents/intake", fd);
-      setAi(r);
-      const t = types.data?.find((x) => x.code === r.suggestion.typeCode);
+      const r = await api.upload<Intake>("/documents/intake", fd);
+      setIntake(r);
+      setCheck(r.check);
       setForm((f) => ({
         ...f,
-        personKind: mine ? "STAFF" : (r.suggestion.personKind ?? f.personKind),
-        clientId: r.suggestion.personKind === "CLIENT" && r.suggestion.personId ? r.suggestion.personId : f.clientId,
-        staffId: r.suggestion.personKind === "STAFF" && r.suggestion.personId ? r.suggestion.personId : f.staffId,
-        typeId: t?.id ?? f.typeId,
-        issueDate: r.suggestion.issueDate ?? "",
-        expiryDate: r.suggestion.expiryDate ?? "",
+        personKind: mine ? "STAFF" : r.fields.staffId ? "STAFF" : r.fields.clientId ? "CLIENT" : (r.suggestion.personKind ?? f.personKind),
+        clientId: preset?.clientId ?? r.fields.clientId ?? f.clientId,
+        staffId: preset?.staffId ?? r.fields.staffId ?? f.staffId,
+        typeId: r.fields.typeId ?? f.typeId,
+        issueDate: r.fields.issueDate ?? "",
+        expiryDate: r.fields.expiryDate ?? "",
         oneDriveUrl: r.oneDriveUrl ?? f.oneDriveUrl,
         fileName: r.fileName,
       }));
@@ -69,29 +101,46 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
     setReading(false);
   };
 
+  // Check again whenever a field changes, against what was read from the document.
+  const key = JSON.stringify(payload());
+  useEffect(() => {
+    if (!form.typeId && !intake) {
+      setCheck(null);
+      return;
+    }
+    const t = setTimeout(async () => {
+      setChecking(true);
+      try {
+        setCheck(await api.post<CheckResult>("/documents/check", payload()));
+      } catch {
+        /* the check is advice; saving still works */
+      }
+      setChecking(false);
+    }, 350);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
   const save = useAction(
     () =>
       api.post(mine ? "/documents/mine" : "/documents", {
-        typeId: form.typeId,
-        clientId: form.personKind === "CLIENT" ? form.clientId || null : null,
-        staffId: form.personKind === "STAFF" ? form.staffId || null : null,
-        issueDate: form.issueDate || null,
-        expiryDate: form.expiryDate || null,
+        ...payload(),
         oneDriveUrl: form.oneDriveUrl || null,
         fileName: form.fileName || null,
         notes: form.notes || null,
-        readByAi: !!ai,
-        aiConfidence: ai?.suggestion.confidence ?? null,
+        readByAi: !!intake,
+        aiConfidence: intake?.suggestion.confidence ?? null,
       }),
     {
       invalidate: [["documents"], ["dashboard"], ["client"], ["staff-one"], ["my-docs"]],
-      success: mine ? "Sent to the office to check" : "Document saved",
+      success: mine ? "Sent to the office to confirm" : "Document saved",
       onSuccess: onClose,
     },
   );
 
   const kindTypes = (types.data ?? []).filter((t) => t.active && t.appliesTo === form.personKind);
-  const pct = ai ? Math.round(ai.suggestion.confidence * 100) : 0;
+  const failed = check?.failed ?? 0;
+  const ready = !!form.typeId && (form.personKind === "CLIENT" ? !!form.clientId : mine || !!form.staffId);
 
   return (
     <Modal
@@ -101,8 +150,8 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={!form.typeId || (form.personKind === "CLIENT" ? !form.clientId : !mine && !form.staffId) || save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? "Saving…" : "Save document"}
+          <button className={`btn ${failed ? "danger" : "primary"}`} disabled={!ready || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? "Saving…" : failed ? "Save anyway" : "Save document"}
           </button>
         </>
       }
@@ -117,19 +166,19 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
         tabIndex={0}
       >
         <Upload size={20} style={{ marginBottom: 6 }} />
-        <div>{reading ? "Reading the document…" : "Drop the file here, or click to choose it"}</div>
-        <div className="small">PDF, photo or scan. The AI reads it and fills in the form below for you to check.</div>
-        <input ref={fileRef} id="doc-file" type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.heic,.txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); }} />
+        <div>{reading ? "Reading the document… scans and photos take a few seconds" : intake ? `${intake.fileName} · drop another file to replace it` : "Drop the file here, or click to choose it"}</div>
+        <div className="small">PDF, scan or phone photo. It's read, the form below is filled in, and every detail is checked against the document.</div>
+        <input ref={fileRef} id="doc-file" type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.tif,.tiff,.txt" capture={undefined} onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ""; }} />
       </div>
 
       {error && <Callout tone="crit">{error}</Callout>}
-      {ai && (
-        <Callout tone={pct >= 60 ? "ok" : "warn"}>
-          <div className="row" style={{ gap: 6 }}><Sparkles size={15} /><b>{pct >= 60 ? "Filled in from the document" : "Please check these details"}</b><span className="small">({pct}% sure)</span></div>
-          {ai.suggestion.reasons.length > 0 && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{ai.suggestion.reasons.map((r) => <li key={r} className="small">{r}</li>)}</ul>}
-          {!ai.textFound && <div className="small" style={{ marginTop: 4 }}>No text could be read from this file (it may be a photo). Fill in the dates by hand.</div>}
-          {ai.oneDriveUrl && <div className="small" style={{ marginTop: 4 }}>Saved to OneDrive as <b>{ai.fileName}</b>.</div>}
-        </Callout>
+      {intake && (
+        <div className="small muted row" style={{ gap: 6 }}>
+          <Sparkles size={14} />
+          {METHOD[intake.read.method]}
+          {intake.read.method === "ocr" && intake.read.confidence != null && ` · ${Math.round(intake.read.confidence * 100)}% clear`}
+          {intake.oneDriveUrl && <> · saved to OneDrive as <b>{intake.fileName}</b></>}
+        </div>
       )}
 
       <div className="form-grid">
@@ -168,6 +217,23 @@ export function AddDocument({ onClose, preset, mine }: { onClose: () => void; pr
         {!mine && <Field label="OneDrive link" full><input id="doc-link" className="input" placeholder="https://…sharepoint.com/…" value={form.oneDriveUrl} onChange={(e) => set("oneDriveUrl", e.target.value)} /></Field>}
         <Field label="Notes" full><input id="doc-notes" className="input" value={form.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </div>
+
+      {check && (
+        <section className={`check-panel ${check.status === "passed" ? "ok" : failed ? "crit" : "warn"}`}>
+          <div className="row" style={{ gap: 6, marginBottom: 6 }}>
+            <ShieldCheck size={16} />
+            <b>
+              {check.status === "passed"
+                ? "Everything matches the document"
+                : failed
+                  ? `${failed} thing${failed === 1 ? "" : "s"} don't match. Fix them, or save anyway and it'll be flagged for a second look.`
+                  : "Mostly right. Have a quick look at the warnings."}
+            </b>
+            {checking && <span className="small muted">checking…</span>}
+          </div>
+          <CheckList result={check} />
+        </section>
+      )}
     </Modal>
   );
 }
@@ -194,7 +260,13 @@ export function EditDocument({ doc, onClose }: { doc: Doc; onClose: () => void }
         </>
       }
     >
-      {!doc.verifiedAt && <Callout tone="warn">This document hasn't been checked by the office yet.</Callout>}
+      {!doc.verifiedAt && <Callout tone="warn">This document hasn't been confirmed by the office yet. Open the file, compare, then press "Mark as checked".</Callout>}
+      {doc.checks && doc.checks.length > 0 && (
+        <section className={`check-panel ${doc.checkStatus === "passed" ? "ok" : "warn"}`}>
+          <div className="row" style={{ gap: 6, marginBottom: 6 }}><ShieldCheck size={16} /><b>{doc.checkStatus === "passed" ? "Everything matched the document" : "Some details need a look"}</b></div>
+          <CheckList result={{ checks: doc.checks, status: doc.checkStatus ?? "needs_review", failed: 0, warnings: 0 }} />
+        </section>
+      )}
       <div className="form-grid">
         <Field label="Issue date"><input id="ed-issue" className="input" type="date" value={f.issueDate} onChange={(e) => setF({ ...f, issueDate: e.target.value })} /></Field>
         <Field label="Expiry date"><input id="ed-expiry" className="input" type="date" value={f.expiryDate} onChange={(e) => setF({ ...f, expiryDate: e.target.value })} /></Field>
@@ -221,8 +293,8 @@ export function DocList({ docs, showOwner, canEdit }: { docs: Doc[]; showOwner?:
               <div className="title">{d.type.name}</div>
               <div className="sub">
                 {d.effectiveExpiry ? `Expires ${fmtDay(d.effectiveExpiry)}` : d.issueDate ? `Issued ${fmtDay(d.issueDate)}` : "No dates"}
-                {!d.verifiedAt && " · not checked yet"}
-                {d.readByAi && " · read by AI"}
+                {!d.verifiedAt && " · not confirmed yet"}
+                {d.readByAi && " · read automatically"}
               </div>
             </span>
             {showOwner && (
@@ -231,7 +303,10 @@ export function DocList({ docs, showOwner, canEdit }: { docs: Doc[]; showOwner?:
               </span>
             )}
             <span className="small muted hide-sm num">{daysLabel(d.daysLeft)}</span>
-            <DocPill status={d.status} />
+            <span className="row" style={{ gap: 4 }}>
+              {d.checkStatus === "needs_review" && <span className="pill warn" title="Some details didn't match the document">Check</span>}
+              <DocPill status={d.status} />
+            </span>
             <span className="row" style={{ gap: 2 }}>
               {d.oneDriveUrl && <a className="btn ghost icon sm" href={d.oneDriveUrl} target="_blank" rel="noreferrer" aria-label="Open in OneDrive"><ExternalLink /></a>}
               {canEdit && <button className="btn ghost icon sm" onClick={() => setEditing(d)} aria-label="Edit"><Pencil /></button>}

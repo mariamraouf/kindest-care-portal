@@ -5,6 +5,7 @@ import { api, useAction, useGet } from "../lib/hooks";
 import { useAuth } from "../lib/auth";
 import { Callout, DocPill, Empty, PageHead, StatusPill, Tabs } from "../components/ui";
 import { AddDocument } from "../components/DocumentsUI";
+import { NotifyPrompt } from "../components/NotifySettings";
 import { ServiceLogForm } from "./Logs";
 import { daysLabel, fmtDay, fmtShort } from "../lib/format";
 import type { Correction, Doc, ServiceLog, Task } from "../lib/types";
@@ -36,6 +37,7 @@ export function MyWork() {
         sub="Your documents, the logs that need fixing, and your tasks."
         actions={<><button className="btn" onClick={() => setUploading(true)}><Upload /> Upload a document</button><Link to="/incidents/new" className="btn primary"><Siren /> Report an incident</Link></>}
       />
+      <NotifyPrompt />
       <Tabs value={tab} onChange={setTab} items={[
         { value: "todo", label: "To do", count: attention.length + openCorr.length + openTasks.length },
         { value: "log", label: "Add a service log" },

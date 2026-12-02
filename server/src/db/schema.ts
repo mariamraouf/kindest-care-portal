@@ -76,6 +76,7 @@ export const users = pgTable("users", {
   active: boolean("active").notNull().default(true),
   staffId: text("staff_id").unique().references(() => staff.id),
   failedLogins: integer("failed_logins").notNull().default(0),
+  emailNotifications: boolean("email_notifications").notNull().default(true),
   lockedUntil: ts("locked_until"),
   lastLoginAt: ts("last_login_at"),
   createdAt: created(),
@@ -164,6 +165,11 @@ export const documents = pgTable("documents", {
   verifiedAt: ts("verified_at"),
   lastReminderAt: ts("last_reminder_at"),
   reminderCount: integer("reminder_count").notNull().default(0),
+  // Result of the accuracy check when the document was added: "passed" or "needs_review".
+  checkStatus: text("check_status"),
+  checks: jsonb("checks").$type<{ key: string; label: string; status: "ok" | "warn" | "fail"; detail: string }[]>().notNull().default([]),
+  readMethod: text("read_method"), // text | ocr | none | manual
+  source: text("source").notNull().default("portal"), // portal | onedrive_inbox | staff
   notes: text("notes"),
   createdAt: created(),
   updatedAt: updated(),
@@ -420,6 +426,25 @@ export const notifications = pgTable("notifications", {
   readAt: ts("read_at"),
   createdAt: created(),
 }, (t) => [index("notifications_user_read").on(t.userId, t.readAt)]);
+
+/** Browser and phone pop-up notifications (Web Push). One row per device a user turned them on for. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: id(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("user_agent"),
+  createdAt: created(),
+  lastUsedAt: ts("last_used_at"),
+});
+
+/** Small settings the server keeps for itself (e.g. its push notification keys). */
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<unknown>().notNull(),
+  updatedAt: updated(),
+});
 
 export const auditLogs = pgTable("audit_logs", {
   id: id(),

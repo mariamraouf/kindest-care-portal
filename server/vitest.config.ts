@@ -11,6 +11,11 @@ export default defineConfig({
       INBOUND_EMAIL_SECRET: "inbound-test-secret",
       RUN_JOBS: "false",
       NODE_ENV: "test",
+      // A local test mailbox started by test/notify.test.ts
+      SMTP_HOST: "127.0.0.1",
+      SMTP_PORT: "2526",
+      SMTP_REQUIRE_TLS: "false",
+      APP_URL: "https://portal.example.com",
     },
   },
 });

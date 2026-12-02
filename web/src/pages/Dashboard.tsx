@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight } from "lucide-react";
 import { useGet } from "../lib/hooks";
 import { useAuth } from "../lib/auth";
 import { DocPill, ErrorBox, Loading, PageHead, StatusPill, Empty } from "../components/ui";
+import { NotifyPrompt } from "../components/NotifySettings";
 import { countdown, daysLabel, fmtDay, fmtShort, personName, usd } from "../lib/format";
 import type { Doc, Form, Incident, Task } from "../lib/types";
 
@@ -31,6 +32,7 @@ export function Dashboard() {
   return (
     <div className="page">
       <PageHead title={`${hello}, ${me?.user.name.split(" ")[0]}`} sub="What needs you today, most urgent first." />
+      <NotifyPrompt />
 
       {d.notCleared.length > 0 && (
         <div className="callout crit">

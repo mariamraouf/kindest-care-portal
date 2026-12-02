@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { Callout, Field, PageHead, useToast } from "../components/ui";
+import { NotifySettings } from "../components/NotifySettings";
 
 export function Account() {
   const { me, refresh } = useAuth();
@@ -13,7 +14,8 @@ export function Account() {
 
   return (
     <div className="page" style={{ maxWidth: 720 }}>
-      <PageHead title="Password and two-step login" />
+      <PageHead title="Password and notifications" />
+      <NotifySettings />
       {me?.requireMfa && !me.user.mfaEnabled && <Callout tone="warn">Two-step login is required. Set it up below to keep using the portal.</Callout>}
       <section className="panel">
         <div className="panel-head"><h2>Two-step login</h2>{me?.user.mfaEnabled && <span className="pill ok">On</span>}</div>

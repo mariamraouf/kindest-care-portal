@@ -36,6 +36,7 @@ export function Documents() {
         onChange={(v) => setP("status", v)}
         items={[
           { value: "attention", label: "Needs attention" },
+          { value: "review", label: "To confirm" },
           { value: "EXPIRED", label: "Expired" },
           { value: "URGENT", label: "Urgent" },
           { value: "EXPIRING", label: "Expiring" },

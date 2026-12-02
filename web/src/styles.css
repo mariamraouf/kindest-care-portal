@@ -292,3 +292,15 @@ a.stat:hover { background: var(--hover); text-decoration: none; }
 .demo-logins { display: grid; gap: 4px; }
 .demo-logins button { display: flex; justify-content: space-between; gap: 12px; width: 100%; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
 .demo-logins button:hover { background: var(--hover); }
+
+/* Document accuracy check */
+.check-panel { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 12px; background: #fff; }
+.check-panel.ok { border-color: color-mix(in srgb, var(--ok) 35%, white); background: var(--ok-soft); }
+.check-panel.warn { border-color: color-mix(in srgb, var(--warn) 35%, white); background: var(--warn-soft); }
+.check-panel.crit { border-color: color-mix(in srgb, var(--crit) 35%, white); background: var(--crit-soft); }
+.checks { display: grid; gap: 4px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; }
+.check svg { flex: none; margin-top: 2px; }
+.check.ok svg { color: var(--ok); }
+.check.warn svg { color: var(--warn); }
+.check.fail svg { color: var(--crit); }

@@ -7,6 +7,9 @@ import "./styles.css";
 import { App } from "./App";
 import { AuthProvider } from "./lib/auth";
 import { ToastProvider } from "./components/ui";
+import { registerServiceWorker } from "./lib/push";
+
+void registerServiceWorker();
 
 const qc = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 10_000 } },

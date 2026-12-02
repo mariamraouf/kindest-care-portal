@@ -9,6 +9,7 @@
 
 import { env } from "../env.js";
 import dayjs from "dayjs";
+import { pickDates, nameOnDocument } from "../lib/docParse.js";
 import customParse from "dayjs/plugin/customParseFormat.js";
 dayjs.extend(customParse);
 
@@ -134,28 +135,18 @@ export function classifyIncident(text: string): { severity: "CRITICAL" | "REPORT
   return { severity: "REPORTABLE", category: "Other" };
 }
 
-const DATE_RE = /\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/g;
 function normDate(m: string, d: string, y: string): string | null {
   const yy = y.length === 2 ? `20${y}` : y;
   const p = dayjs(`${yy}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`, "YYYY-MM-DD", true);
   return p.isValid() ? p.format("YYYY-MM-DD") : null;
 }
 
-/** Finds a date that follows one of the given words, e.g. "Expires: 11/13/2026". */
-function dateAfter(text: string, words: RegExp): string | null {
-  const re = new RegExp(words.source + String.raw`[^0-9]{0,25}(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})`, "i");
-  const m = text.match(re);
-  if (!m) return null;
-  // The keyword pattern has its own groups, so the date parts are always the last three.
-  const [mm, dd, yy] = m.slice(-3);
-  return normDate(mm, dd, yy);
-}
-
+// Order matters: the most specific wording first (an insurance card can mention a driver).
 const TYPE_HINTS: [RegExp, string][] = [
-  [/driver'?s? licen[cs]e|\bDL\b/i, "DL"],
-  [/auto(mobile)? insurance|car insurance|insurance card|policy number/i, "AUTO"],
+  [/auto(mobile)?\s+insurance|car insurance|insurance (id(entification)?\s+)?card|policy\s*(number|no)|named insured|declarations page/i, "AUTO"],
+  [/driver'?s?\s+licen[cs]e|\bDLN\b|class\s+[A-E]\b.*\b(exp|iss)|identification card.*licen/i, "DL"],
   [/medication (administration )?validation|\bMAV\b|\bMVC\b/i, "MAV"],
-  [/\bCPR\b|first aid/i, "CPR"],
+  [/\bCPR\b|first aid|basic life support|\bBLS\b|heartsaver/i, "CPR"],
   [/\bHIPAA\b/i, "HIPAA"],
   [/zero tolerance/i, "ZT"],
   [/level 2|background screening|clearinghouse/i, "L2"],
@@ -177,6 +168,7 @@ export const mockProvider: AIProvider = {
   async extractDocument({ fileName, text, candidates }) {
     const reasons: string[] = [];
     const base = fileName.replace(/\.[a-z0-9]+$/i, "");
+    const typeCodes = new Set(candidates.types.map((t) => t.code.toUpperCase()));
     let typeCode: string | null = null;
     let personKind: "CLIENT" | "STAFF" | null = null;
     let personId: string | null = null;
@@ -186,7 +178,6 @@ export const mockProvider: AIProvider = {
 
     // 1) The agency's own naming pattern: CODE_TYPE_MM-DD-YYYY[_IC], e.g. JD01_QS_03-01-2026_IC
     const parts = base.split(/[_\s]+/);
-    const typeCodes = new Set(candidates.types.map((t) => t.code.toUpperCase()));
     const client = candidates.clients.find((c) => parts.some((p) => p.toUpperCase() === c.code.toUpperCase()));
     if (client) {
       personKind = "CLIENT";
@@ -198,7 +189,7 @@ export const mockProvider: AIProvider = {
     if (tPart) {
       typeCode = tPart.toUpperCase();
       score += 0.3;
-      reasons.push(`File name has document type ${typeCode}`);
+      reasons.push(`File name says it's a ${candidates.types.find((t) => t.code === typeCode)?.name}`);
     }
     const fnDate = base.match(/(\d{1,2})[-.](\d{1,2})[-.](\d{4})/);
     if (fnDate) {
@@ -209,68 +200,52 @@ export const mockProvider: AIProvider = {
       }
     }
 
-    // 2) Staff name in file name or text
+    // 2) Whose document: a staff member's or client's full name anywhere in the text or file name
+    //    (OCR often splits "BROOKS" and "TANYA MARIE" onto separate lines, so order doesn't matter).
+    const hay = `${base.replace(/[_-]+/g, " ")}\n${text}`;
     if (!personId) {
-      const hay = `${base.replace(/[_-]+/g, " ")} ${text}`.toLowerCase();
-      const s = candidates.staff.find((st) => {
-        const [first, ...rest] = st.name.toLowerCase().split(" ");
-        const last = rest.join(" ");
-        return hay.includes(`${first} ${last}`) || hay.includes(`${last} ${first}`) || hay.includes(`${last}, ${first}`);
-      });
+      const s = candidates.staff.find((st) => nameOnDocument(st.name, hay));
       if (s) {
         personKind = "STAFF";
         personId = s.id;
         score += 0.35;
-        reasons.push(`Found staff name ${s.name}`);
+        reasons.push(`${s.name}'s name is on the document`);
+      } else {
+        const c = candidates.clients.find((cl) => nameOnDocument(cl.name, hay) || new RegExp(`\\b${cl.code}\\b`, "i").test(hay));
+        if (c) {
+          personKind = "CLIENT";
+          personId = c.id;
+          score += 0.35;
+          reasons.push(`Client ${c.code}'s name is on the document`);
+        }
       }
     }
 
-    // 3) Document type from words in the text
+    // 3) What kind of document, from its wording
     if (!typeCode) {
-      const hay = `${base} ${text}`;
       const hit = TYPE_HINTS.find(([re, code]) => re.test(hay) && typeCodes.has(code));
       if (hit) {
         typeCode = hit[1];
         score += 0.25;
-        reasons.push(`Text looks like a ${candidates.types.find((t) => t.code === typeCode)?.name}`);
+        reasons.push(`The wording looks like a ${candidates.types.find((t) => t.code === typeCode)?.name}`);
       }
     }
 
-    // 4) Dates from the text
-    const exp = dateAfter(text, /(expir\w*|exp\.?|valid (until|through|thru)|renewal date|due)/);
-    if (exp) {
-      expiryDate = exp;
-      score += 0.2;
-      reasons.push(`Expiry date ${exp} found in the document`);
-    }
-    const iss = dateAfter(text, /(issued?|\biss\b\.?|effective|date of (exam|service)|completed|signed)/);
-    if (iss && !issueDate) {
-      issueDate = iss;
-      reasons.push(`Issue date ${iss} found in the document`);
-    }
-    if (!expiryDate && !issueDate) {
-      const all = [...text.matchAll(DATE_RE)].map((m) => normDate(m[1], m[2], m[3])).filter(Boolean) as string[];
-      if (all.length) {
-        all.sort();
-        expiryDate = all.at(-1)!;
-        reasons.push(`Latest date in the document (${expiryDate}) used as the expiry date. Please check.`);
+    // 4) Dates: labels when readable, otherwise worked out from their order
+    if (text.trim()) {
+      const picked = pickDates(text, dayjs().format("YYYY-MM-DD"));
+      if (picked.expiryDate) {
+        expiryDate = picked.expiryDate;
+        score += 0.2;
       }
+      if (picked.issueDate && !issueDate) issueDate = picked.issueDate;
+      reasons.push(...picked.how);
+      if (picked.dob) reasons.push(`Ignored ${picked.dob} (looks like a date of birth)`);
     }
 
-    if (typeCode && !personKind) {
-      personKind = candidates.types.find((t) => t.code === typeCode)?.appliesTo ?? null;
-    }
+    if (typeCode && !personKind) personKind = candidates.types.find((t) => t.code === typeCode)?.appliesTo ?? null;
     const tname = candidates.types.find((t) => t.code === typeCode)?.name ?? "Document";
-    return {
-      typeCode,
-      personKind,
-      personId,
-      issueDate,
-      expiryDate,
-      title: tname,
-      confidence: Math.min(1, Number(score.toFixed(2))),
-      reasons,
-    };
+    return { typeCode, personKind, personId, issueDate, expiryDate, title: tname, confidence: Math.min(1, Number(score.toFixed(2))), reasons };
   },
 
   async reviewWeek({ staffName, logs }) {

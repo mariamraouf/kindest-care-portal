@@ -17,7 +17,10 @@ export type Doc = {
   fileName: string | null; oneDriveUrl: string | null; issueDate: string | null; expiryDate: string | null;
   status: DocStatus; daysLeft: number | null; effectiveExpiry: string | null; readByAi: boolean; verifiedAt: string | null;
   client?: { id: string; code: string } | null; staff?: { id: string; firstName: string; lastName: string } | null; notes: string | null;
+  checkStatus?: "passed" | "needs_review" | null; checks?: Check[] | null; readMethod?: string | null; source?: string | null;
 };
+export type Check = { key: string; label: string; status: "ok" | "warn" | "fail"; detail?: string | null };
+export type CheckResult = { checks: Check[]; status: "passed" | "needs_review"; failed: number; warnings: number };
 export type Home = { id: string; name: string; address: string; landlordName: string | null; landlordEmail: string | null; rentPortalUrl: string | null; monthlyRent: string; agencySharePct: string; active: boolean; utilityAccounts: { kind: string; provider: string; account?: string; billsByEmail: boolean; requestEmail?: string }[]; clients?: Client[] };
 export type Authorization = { id: string; clientId: string; service: string; startDate: string; endDate: string; units: number | null; rate: string | null; iconnectStatus: string; notes: string | null };
 export type Client = {

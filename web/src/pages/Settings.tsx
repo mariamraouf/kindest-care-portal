@@ -152,6 +152,18 @@ function DocTypeForm({ type, onClose }: { type: DocType | null; onClose: () => v
 type SystemInfo = { ai: { provider: string; name: string }; email: { configured: boolean; from: string }; oneDrive: { configured: boolean }; inbound: { configured: boolean }; requireMfa: boolean; timezone: string; jobs: string[]; runs: { id: string; job: string; startedAt: string; finishedAt: string | null; result: Record<string, unknown> }[] };
 const JOB_LABELS: Record<string, string> = { daily: "Daily checks (documents, SAs, forms, reimbursements)", monthly: "Monthly setup (rent periods, monthly tasks, QA)", weeklyReview: "Weekly log review", incidents: "Incident inbox and deadlines", emails: "Send approved emails" };
 
+function TestEmail() {
+  const { me } = useAuth();
+  const [to, setTo] = useState(me?.user.email ?? "");
+  const send = useAction(() => api.post("/admin/test-email", { to }), { success: `Sent. Check ${to}'s inbox (and junk folder).` });
+  return (
+    <div className="panel-body row fix" style={{ borderTop: "1px solid var(--line)" }}>
+      <input id="test-email" className="input" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@agency.com" />
+      <button className="btn" disabled={!to || send.isPending} onClick={() => send.mutate()}>{send.isPending ? "Sending…" : "Send a test email"}</button>
+    </div>
+  );
+}
+
 function System() {
   const q = useGet<SystemInfo>(["system"], "/admin/system");
   const run = useAction((name: string) => api.post(`/admin/jobs/${name}`), { invalidate: [["system"], ["dashboard"]], success: "Done" });
@@ -171,6 +183,7 @@ function System() {
           <Row label="Incident and bills inboxes" ok={s.inbound.configured} text="Emails to these inboxes become incidents and bills" />
           <Row label="Two-step login required" ok={s.requireMfa} text={s.requireMfa ? "Everyone must use two-step login" : "Optional for now"} />
         </div>
+        <TestEmail />
         <div className="panel-body small muted">Time zone: {s.timezone}. These are set by Mariam on the server.</div>
       </section>
       <section className="panel">

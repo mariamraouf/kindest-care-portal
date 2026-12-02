@@ -7,7 +7,8 @@ import { db, schema } from "../db/index.js";
 import { h, parse, notFound, badRequest, forbidden, zOptDay, zOptText, HttpError } from "../lib/http.js";
 import { requireCap, requireAuth, userCan } from "../auth/session.js";
 import { audit } from "../lib/audit.js";
-import { approveEmails } from "../services/email.js";
+import { approveEmails, sendTestEmail } from "../services/email.js";
+import { pushKeys, sendPush } from "../services/push.js";
 import { processIncidentEmail } from "../services/incidents.js";
 import { runJob, JOBS, type JobName } from "../jobs/scheduler.js";
 import { ai } from "../services/ai.js";
@@ -263,6 +264,56 @@ office.post("/notifications/read-all", h(async (req) => {
 }));
 office.post("/notifications/:id/read", h(async (req) => {
   await db.update(schema.notifications).set({ readAt: new Date() }).where(and(eq(schema.notifications.id, String(req.params.id)), eq(schema.notifications.userId, req.user!.id)));
+  return { ok: true };
+}));
+
+// ---------- Pop-up notifications and notification settings ----------
+
+office.get("/push/key", h(async () => ({ publicKey: (await pushKeys()).publicKey })));
+
+office.post("/push/subscribe", h(async (req) => {
+  const b = parse(z.object({ endpoint: z.string().url(), keys: z.object({ p256dh: z.string(), auth: z.string() }) }), req.body);
+  await db
+    .insert(schema.pushSubscriptions)
+    .values({ userId: req.user!.id, endpoint: b.endpoint, p256dh: b.keys.p256dh, auth: b.keys.auth, userAgent: req.header("user-agent")?.slice(0, 200) ?? null })
+    .onConflictDoUpdate({ target: schema.pushSubscriptions.endpoint, set: { userId: req.user!.id, p256dh: b.keys.p256dh, auth: b.keys.auth } });
+  return { ok: true };
+}));
+
+office.post("/push/unsubscribe", h(async (req) => {
+  const b = parse(z.object({ endpoint: z.string() }), req.body);
+  await db.delete(schema.pushSubscriptions).where(and(eq(schema.pushSubscriptions.endpoint, b.endpoint), eq(schema.pushSubscriptions.userId, req.user!.id)));
+  return { ok: true };
+}));
+
+office.post("/push/test", h(async (req) => {
+  const r = await sendPush([req.user!.id], { title: "Notifications are working", body: "This is how alerts from the portal will look.", link: "/" });
+  if (!r.devices) throw badRequest("Pop-ups aren't turned on for any of your devices yet");
+  return r;
+}));
+
+office.get("/me/settings", h(async (req) => {
+  const u = await db.query.users.findFirst({ where: eq(schema.users.id, req.user!.id) });
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, req.user!.id));
+  return { emailNotifications: u!.emailNotifications, pushDevices: n, emailConfigured: !!env.SMTP_HOST };
+}));
+
+office.patch("/me/settings", h(async (req) => {
+  const b = parse(z.object({ emailNotifications: z.boolean() }), req.body);
+  await db.update(schema.users).set({ emailNotifications: b.emailNotifications }).where(eq(schema.users.id, req.user!.id));
+  return { ok: true };
+}));
+
+/** Sends a real email straight away, so the mailbox settings can be checked. */
+office.post("/admin/test-email", requireCap("settings.manage"), h(async (req) => {
+  const b = parse(z.object({ to: z.string().email() }), req.body);
+  if (!env.SMTP_HOST) throw badRequest("No mailbox is connected yet. Set the SMTP settings on the server first.");
+  try {
+    await sendTestEmail(b.to);
+  } catch (e) {
+    throw badRequest(`The mailbox refused the email: ${(e as Error).message}`);
+  }
+  await audit(req, "test_email", "email", null, { to: b.to });
   return { ok: true };
 }));
 

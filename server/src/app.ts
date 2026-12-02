@@ -62,7 +62,16 @@ export function createApp() {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const web = path.resolve(here, "../../web/dist");
     if (existsSync(web)) {
-      app.use(express.static(web, { index: false, maxAge: "1h" }));
+      app.use(
+        express.static(web, {
+          index: false,
+          maxAge: "1h",
+          setHeaders: (res, file) => {
+            // The service worker and app manifest must always be fresh so updates reach every device.
+            if (file.endsWith("sw.js") || file.endsWith(".webmanifest")) res.setHeader("Cache-Control", "no-cache");
+          },
+        }),
+      );
       app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(web, "index.html")));
     }
   }

@@ -25,6 +25,8 @@ const Env = z.object({
   SMTP_PORT: z.coerce.number().default(587),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+  // Require an encrypted connection to the mailbox (always true in real use; only turned off for local tests).
+  SMTP_REQUIRE_TLS: z.string().optional().transform((v) => v !== "false"),
   MAIL_FROM: z.string().default("Kindest Care Portal <portal@example.com>"),
 
   // Shared secret for the inbound email webhook (incidents and bills mailboxes).

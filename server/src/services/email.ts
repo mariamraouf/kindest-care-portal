@@ -36,7 +36,8 @@ function getTransport() {
     host: env.SMTP_HOST,
     port: env.SMTP_PORT,
     secure: env.SMTP_PORT === 465,
-    requireTLS: env.SMTP_PORT !== 465,
+    requireTLS: env.SMTP_PORT !== 465 && env.SMTP_REQUIRE_TLS,
+    ignoreTLS: !env.SMTP_REQUIRE_TLS,
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
   return transport;
@@ -77,4 +78,17 @@ export async function approveEmails(ids: string[], userId: string) {
     .where(and(inArray(schema.emailOutbox.id, ids), eq(schema.emailOutbox.status, "AWAITING_APPROVAL")))
     .returning({ id: schema.emailOutbox.id });
   return rows.length;
+}
+
+/** Sends one email immediately (not through the outbox) to check the mailbox settings work. */
+export async function sendTestEmail(to: string) {
+  const t = getTransport();
+  if (!t) throw new Error("No mailbox is connected");
+  await t.verify();
+  await t.sendMail({
+    from: env.MAIL_FROM,
+    to,
+    subject: `${env.AGENCY_NAME} portal: test email`,
+    text: "This is a test from the portal. If you can read this, reminders and notifications will reach people by email.",
+  });
 }

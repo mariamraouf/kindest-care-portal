@@ -10,6 +10,7 @@ import { runWeeklyReview } from "../services/logReview.js";
 import { ensureUpcomingForms } from "../services/forms.js";
 import { runAuthorizationChecks, runMonthlyTasks } from "../services/recurring.js";
 import { sendApprovedEmails } from "../services/email.js";
+import { runDocumentInbox } from "../services/documentInbox.js";
 import { isNull, and } from "drizzle-orm";
 
 export const JOBS = {
@@ -30,6 +31,7 @@ export const JOBS = {
     return runIncidentDeadlineChecks();
   },
   emails: async () => sendApprovedEmails(),
+  documentInbox: async () => runDocumentInbox(),
 } as const;
 export type JobName = keyof typeof JOBS;
 
@@ -60,5 +62,6 @@ export function startScheduler() {
   cron.schedule("0 6 * * 1", () => void runJob("weeklyReview"), opts); // 6:00 every Monday
   cron.schedule("*/5 * * * *", () => void runJob("incidents"), opts); // every 5 minutes
   cron.schedule("* * * * *", () => void runJob("emails"), opts); // every minute
+  cron.schedule("*/10 * * * *", () => void runJob("documentInbox"), opts); // every 10 minutes
   console.log(`Scheduler running (${TZ}).`);
 }

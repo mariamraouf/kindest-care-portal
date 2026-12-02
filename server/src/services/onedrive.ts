@@ -36,8 +36,51 @@ const drive = () => `/users/${encodeURIComponent(env.MS_DRIVE_USER!)}/drive`;
 
 export type DriveItem = { id: string; name: string; webUrl: string; folder?: unknown; file?: { mimeType: string }; lastModifiedDateTime: string };
 
+async function itemByPath(p: string): Promise<DriveItem | null> {
+  try {
+    const res = await graph(`${drive()}/root:/${encodeURI(p.replace(/^\/+|\/+$/g, ""))}`);
+    return (await res.json()) as DriveItem;
+  } catch {
+    return null;
+  }
+}
+
+/** Makes sure a folder path exists (creating each level as needed) and returns its id. */
+async function ensureFolder(p: string): Promise<string> {
+  const parts = p.replace(/^\/+|\/+$/g, "").split("/");
+  let parentId: string | null = null;
+  let sofar = "";
+  for (const part of parts) {
+    sofar = sofar ? `${sofar}/${part}` : part;
+    const found = await itemByPath(sofar);
+    if (found) {
+      parentId = found.id;
+      continue;
+    }
+    const url: string = parentId ? `${drive()}/items/${parentId}/children` : `${drive()}/root/children`;
+    const res: Response = await graph(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: part, folder: {}, "@microsoft.graph.conflictBehavior": "replace" }),
+    });
+    parentId = ((await res.json()) as DriveItem).id;
+  }
+  return parentId!;
+}
+
 export const oneDrive = {
   configured,
+  ensureFolder,
+  /** Moves (and optionally renames) a file into a folder path; returns the moved item with its new link. */
+  async move(itemId: string, folderPath: string, newName?: string): Promise<DriveItem> {
+    const folderId = await ensureFolder(folderPath);
+    const res = await graph(`${drive()}/items/${itemId}?@microsoft.graph.conflictBehavior=rename`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ parentReference: { id: folderId }, ...(newName ? { name: newName } : {}) }),
+    });
+    return (await res.json()) as DriveItem;
+  },
   async listFolder(folderPath: string): Promise<DriveItem[]> {
     const p = folderPath.replace(/^\/+|\/+$/g, "");
     const res = await graph(`${drive()}/root:/${encodeURI(p)}:/children?$top=200`);

@@ -90,7 +90,7 @@ function AccountMenu() {
             <div style={{ fontWeight: 600 }}>{me.user.name}</div>
             <div className="small muted">{me.user.roleLabel} · {me.user.email}</div>
           </div>
-          <button onClick={() => { close(); nav("/account"); }}><KeyRound size={15} /> Password and two-step login</button>
+          <button onClick={() => { close(); nav("/account"); }}><KeyRound size={15} /> Password and notifications</button>
           <button onClick={async () => { close(); await api.post("/auth/logout"); qc.clear(); window.location.href = "/login"; }}><LogOut size={15} /> Sign out</button>
         </div>
       )}
